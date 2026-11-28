@@ -17,14 +17,8 @@ These principles come from reviewing `conversation_transcript.txt` (2026-11-27 t
 - Before changing a provider playlist, show a reviewable plan with the proposed playlist, rationale, confidence, and any new playlist names. Keep provider edits reversible where possible and verify the resulting playlist contents and counts.
 - Turn accepted corrections into reusable taxonomy rules and regression examples. Prefer explainable, configurable rules over brittle artist-name exceptions. Use a second-pass clash check to challenge classifications and playlist splits before sync.
 
-## Owner-specific preferences from this session
+## Personalization
 
-Keep these as profile settings for this listener; do not apply them to other users by default.
-
-- Prefer specific country playlists over broad buckets such as “Russia & Eastern Europe.” Chinese-language tracks may be grouped together across mainland China, Taiwan, and Hong Kong; Arabic tracks may be grouped together. The listener also requested Spanish together, India and Pakistan together, and Kazakhstan and Uzbekistan separately. Resolve other regional edge cases from their current profile rather than assuming a universal grouping.
-- Verify vocal language independently of country. The listener called out English-sung tracks in German playlists and requested Polish and Korean language playlists.
-- Their `techno` playlist should not collect mainstream pop, generic festival EDM, electro-swing, or fashionable club-pop just because a track is electronic. They later asked to keep genre cleanup separate from membership edits; propose the move and get approval before changing playlist membership.
-- Keep fashionable/girlie alt-club music distinct from genuinely depressing/emo “doomer” music. Keep era/style groups distinct when their listening character differs (for example, synth-pop versus Eurodisco, pre-war radio versus Golden America crooners, and tavern folk versus pagan folk).
-- For this listener’s genre vocabulary, remove `Hard` from the genre label `Hard Techno` to use `Techno`; use `Phonk` without Brazilian/Drift decoration; use `EDM` only for generic mixes; and use specific labels for styles such as `Big Room`, `Hardstyle`, `Hardbass`, `Tropical House`, `Acid`, and melodic house/techno.
-
-These preferences have evolved during the session. If a later instruction conflicts with an older example, follow the latest explicit preference and ask only when the conflict changes a consequential playlist edit.
+- Keep each listener's country/language groupings, playlist definitions, genre names, and change-approval preferences in their own profile. Never copy one listener's personal rules into another listener's defaults.
+- When the same listener corrects a classification, retain the correction in their profile and use it in later suggestions. If preferences conflict over time, use the latest explicit instruction; ask only when the conflict changes a consequential playlist edit.
+- If no saved profile exists, follow the current request and ask the listener to define unclear playlist boundaries. Do not fill gaps with assumptions about nationality, language, mood, or release era.

@@ -2,6 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { getAIStatus, buildPlaylistPlan } = require('./ai-provider');
 
 loadEnv();
 const PORT = Number(process.env.PORT || 8787);
@@ -46,7 +47,7 @@ async function spotifyApi(session,endpoint,options={}) { const token=await refre
 async function googleApi(session,endpoint,params={}) { const token=await refreshGoogle(session);const url=new URL(`https://www.googleapis.com/youtube/v3/${endpoint}`);for(const [k,v] of Object.entries(params))if(v!==undefined&&v!==null)url.searchParams.set(k,String(v));return jsonFetch(url,{headers:{Authorization:`Bearer ${token}`}}); }
 async function youtubePlaylistItems(session,playlistId) {
   const items=[];let pageToken;
-  do {const data=await googleApi(session,'playlistItems',{part:'snippet,contentDetails',playlistId,maxResults:50,pageToken});for(const item of data.items||[]){const title=item.snippet?.title;if(!title||title==='Deleted video'||title==='Private video')continue;items.push({id:item.contentDetails?.videoId||item.id,title,artist:item.snippet?.videoOwnerChannelTitle||'',position:item.snippet?.position??items.length});}pageToken=data.nextPageToken;} while(pageToken&&items.length<500);
+  do {const data=await googleApi(session,'playlistItems',{part:'snippet,contentDetails',playlistId,maxResults:50,pageToken});for(const item of data.items||[]){const title=item.snippet?.title;if(!title||title==='Deleted video'||title==='Private video')continue;const videoId=item.contentDetails?.videoId||item.id;items.push({id:videoId,videoId,title,artist:item.snippet?.videoOwnerChannelTitle||'',position:item.snippet?.position??items.length});}pageToken=data.nextPageToken;} while(pageToken&&items.length<500);
   return items;
 }
 async function spotifySearch(session,source) {
@@ -56,13 +57,14 @@ async function spotifySearch(session,source) {
   return tracks.map(t=>({id:t.id,uri:t.uri,title:t.name,artist:(t.artists||[]).map(a=>a.name).join(', '),album:t.album?.name,url:t.external_urls?.spotify}));
 }
 function normalize(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
-function score(source,candidate){const title=normalize(source.title),match=normalize(candidate.title),artist=normalize(source.artist),artists=normalize(candidate.artist);let n=0;if(title&&title===match)n+=3;else if(title&&match&&(title.includes(match)||match.includes(title)))n+=1;if(artist&&artists&&(artist.includes(artists)||artists.includes(artist)))n+=2;return n;}
+function score(source,candidate){const title=normalize(source.title),match=normalize(candidate.title),artist=normalize(source.artist),artists=normalize(candidate.artist);let n=0;if(title&&title===match)n+=3;else if(title&&match&&(title.includes(match)||match.includes(title)))n+=1;if(artist&&artists&&(artist===artists||artist.includes(artists)||artists.includes(artist)))n+=2;return n;}
 
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,BASE);const session=getSession(req,res);
   try {
     if(url.pathname==='/health')return send(res,200,{ok:true});
     if(url.pathname==='/api/status'&&req.method==='GET')return send(res,200,{youtube:Boolean(session.tokens.google),spotify:Boolean(session.tokens.spotify),accounts:{youtube:session.accounts?.youtube||null,spotify:session.accounts?.spotify||null}});
+    if(url.pathname==='/api/ai/status'&&req.method==='GET')return send(res,200,getAIStatus());
     if(url.pathname==='/auth/spotify/start'){
       requireProvider('spotify');const state=random(24),verifier=random(48);session.oauth.spotify={state,verifier};const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
       const auth=new URL('https://accounts.spotify.com/authorize');Object.entries({client_id:process.env.SPOTIFY_CLIENT_ID,response_type:'code',redirect_uri:safeRedirect(process.env.SPOTIFY_REDIRECT_URI,`${BASE}/auth/spotify/callback`),scope:'playlist-modify-private',state,code_challenge_method:'S256',code_challenge:challenge}).forEach(([k,v])=>auth.searchParams.set(k,v));return redirect(res,auth.toString());
@@ -86,9 +88,12 @@ const server=http.createServer(async(req,res)=>{
       const out=[];let pageToken;do{const data=await googleApi(session,'playlists',{part:'snippet,contentDetails,status',mine:true,maxResults:50,pageToken});out.push(...(data.items||[]).map(p=>({id:p.id,title:p.snippet?.title||'Untitled playlist',description:p.snippet?.description||'',count:p.contentDetails?.itemCount||0,privacy:p.status?.privacyStatus||'private',image:p.snippet?.thumbnails?.medium?.url||p.snippet?.thumbnails?.default?.url||''})));pageToken=data.nextPageToken;}while(pageToken&&out.length<200);return send(res,200,{playlists:out});
     }
     if(url.pathname==='/api/match'&&req.method==='POST'){
-      const input=await bodyJson(req);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid YouTube playlist.'});const source=await youtubePlaylistItems(session,input.playlistId);if(!source.length)return send(res,200,{title:input.title||'Playlist',tracks:[],matched:0,unmatched:0});
-      const tracks=[];for(const track of source){const candidates=await spotifySearch(session,track);const ranked=candidates.map(candidate=>({...candidate,score:score(track,candidate)})).sort((a,b)=>b.score-a.score);const best=ranked[0];tracks.push({...track,match:best&&best.score>=2?best:null,candidates:ranked});}
+      const input=await bodyJson(req);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid YouTube playlist.'});let source=await youtubePlaylistItems(session,input.playlistId);if(Array.isArray(input.trackIds)){const requested=[...new Set(input.trackIds.filter(id=>typeof id==='string'))];const available=new Set(source.map(track=>track.videoId));if(!requested.length||requested.some(id=>!available.has(id)))return send(res,400,{error:'One or more selected tracks are no longer in this YouTube playlist.'});const selected=new Set(requested);source=source.filter(track=>selected.has(track.videoId));}if(!source.length)return send(res,200,{title:input.title||'Playlist',tracks:[],matched:0,unmatched:0});
+      const tracks=[];for(const track of source){const candidates=await spotifySearch(session,track);const ranked=candidates.map(candidate=>({...candidate,score:score(track,candidate)})).sort((a,b)=>b.score-a.score);const best=ranked[0];tracks.push({...track,match:best&&best.score>=5?best:null,candidates:ranked});}
       return send(res,200,{title:input.title||'YouTube playlist',tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length});
+    }
+    if(url.pathname==='/api/ai/suggest'&&req.method==='POST'){
+      const input=await bodyJson(req);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid YouTube playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await youtubePlaylistItems(session,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'YouTube playlist').slice(0,120);const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title);const ai=getAIStatus();return send(res,200,{...plan,sourceTracks:source,provider:ai.provider,model:ai.model,sourcePlaylist:title});
     }
     if(url.pathname==='/api/transfer'&&req.method==='POST'){
       const input=await bodyJson(req);const name=String(input.name||'').trim().slice(0,100);const uris=[...new Set((Array.isArray(input.uris)?input.uris:[]).filter(u=>typeof u==='string'&&/^spotify:track:[A-Za-z0-9]+$/.test(u)))];if(!name)return send(res,400,{error:'Playlist name is required.'});if(!uris.length)return send(res,400,{error:'Select at least one matched song.'});
