@@ -1,0 +1,8 @@
+{
+  "name": "migrate-music",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local music playlist transfer app",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" }
+}

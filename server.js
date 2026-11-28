@@ -1,0 +1,105 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+loadEnv();
+const PORT = Number(process.env.PORT || 8787);
+const BASE = process.env.APP_BASE_URL || `http://127.0.0.1:${PORT}`;
+const PUBLIC = __dirname;
+const sessions = new Map();
+const mime = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml' };
+
+function loadEnv() {
+  try {
+    for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+      const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+      if (match && !match[2].startsWith('#') && process.env[match[1]] === undefined) process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2');
+    }
+  } catch {}
+}
+function random(size=32) { return crypto.randomBytes(size).toString('base64url'); }
+function parseCookies(header='') { return Object.fromEntries(header.split(';').map(x=>x.trim().split(/=(.*)/s).slice(0,2)).filter(x=>x[0])); }
+function getSession(req,res) {
+  const cookies=parseCookies(req.headers.cookie); let id=cookies.migrate_sid;
+  if(!id || !sessions.has(id)) { id=random(24); sessions.set(id,{oauth:{},tokens:{}}); res.setHeader('Set-Cookie',`migrate_sid=${id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`); }
+  const session=sessions.get(id); session.lastSeen=Date.now(); return session;
+}
+function send(res,status,data,headers={}) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data)); }
+function redirect(res,url) { res.writeHead(302,{Location:url,'Cache-Control':'no-store'});res.end(); }
+async function bodyJson(req) { let raw='';for await(const chunk of req) {raw+=chunk;if(raw.length>1e6)throw new Error('Request too large');}return raw?JSON.parse(raw):{}; }
+async function jsonFetch(url,options={}) { const response=await fetch(url,options);const text=await response.text();let data;try{data=text?JSON.parse(text):{};}catch{data={message:text};}if(!response.ok){const err=new Error(data.error?.message||data.error_description||data.message||`Provider returned ${response.status}`);err.status=response.status;throw err;}return data; }
+function requireProvider(name) { if(name==='spotify'&& !process.env.SPOTIFY_CLIENT_ID)throw new Error('Add Spotify client credentials to .env first.');if(name==='google'&&(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET))throw new Error('Add Google OAuth credentials to .env first.'); }
+function safeRedirect(uri, fallback) { return uri || fallback; }
+function tokenValid(token) { return token&&token.accessToken&&token.expiresAt>Date.now()+30000; }
+async function refreshSpotify(session) {
+  const t=session.tokens.spotify;if(tokenValid(t))return t.accessToken;
+  if(t?.refreshToken){const data=await jsonFetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:t.refreshToken,client_id:process.env.SPOTIFY_CLIENT_ID})});t.accessToken=data.access_token;t.expiresAt=Date.now()+data.expires_in*1000;if(data.refresh_token)t.refreshToken=data.refresh_token;return t.accessToken;}
+  throw new Error('Connect Spotify to continue.');
+}
+async function refreshGoogle(session) {
+  const t=session.tokens.google;if(tokenValid(t))return t.accessToken;
+  if(t?.refreshToken){const data=await jsonFetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:t.refreshToken,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET})});t.accessToken=data.access_token;t.expiresAt=Date.now()+data.expires_in*1000;return t.accessToken;}
+  throw new Error('Connect YouTube to continue.');
+}
+async function spotifyApi(session,endpoint,options={}) { const token=await refreshSpotify(session);return jsonFetch(`https://api.spotify.com/v1${endpoint}`,{...options,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',...options.headers}}); }
+async function googleApi(session,endpoint,params={}) { const token=await refreshGoogle(session);const url=new URL(`https://www.googleapis.com/youtube/v3/${endpoint}`);for(const [k,v] of Object.entries(params))if(v!==undefined&&v!==null)url.searchParams.set(k,String(v));return jsonFetch(url,{headers:{Authorization:`Bearer ${token}`}}); }
+async function youtubePlaylistItems(session,playlistId) {
+  const items=[];let pageToken;
+  do {const data=await googleApi(session,'playlistItems',{part:'snippet,contentDetails',playlistId,maxResults:50,pageToken});for(const item of data.items||[]){const title=item.snippet?.title;if(!title||title==='Deleted video'||title==='Private video')continue;items.push({id:item.contentDetails?.videoId||item.id,title,artist:item.snippet?.videoOwnerChannelTitle||'',position:item.snippet?.position??items.length});}pageToken=data.nextPageToken;} while(pageToken&&items.length<500);
+  return items;
+}
+async function spotifySearch(session,source) {
+  const query=[`track:${source.title}`,source.artist?`artist:${source.artist}`:''].filter(Boolean).join(' ');
+  const data=await spotifyApi(session,`/search?q=${encodeURIComponent(query)}&type=track&limit=5`);let tracks=data.tracks?.items||[];
+  if(!tracks.length&&source.artist){const fallback=await spotifyApi(session,`/search?q=${encodeURIComponent(`track:${source.title}`)}&type=track&limit=5`);tracks=fallback.tracks?.items||[];}
+  return tracks.map(t=>({id:t.id,uri:t.uri,title:t.name,artist:(t.artists||[]).map(a=>a.name).join(', '),album:t.album?.name,url:t.external_urls?.spotify}));
+}
+function normalize(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
+function score(source,candidate){const title=normalize(source.title),match=normalize(candidate.title),artist=normalize(source.artist),artists=normalize(candidate.artist);let n=0;if(title&&title===match)n+=3;else if(title&&match&&(title.includes(match)||match.includes(title)))n+=1;if(artist&&artists&&(artist.includes(artists)||artists.includes(artist)))n+=2;return n;}
+
+const server=http.createServer(async(req,res)=>{
+  const url=new URL(req.url,BASE);const session=getSession(req,res);
+  try {
+    if(url.pathname==='/health')return send(res,200,{ok:true});
+    if(url.pathname==='/api/status'&&req.method==='GET')return send(res,200,{youtube:Boolean(session.tokens.google),spotify:Boolean(session.tokens.spotify),accounts:{youtube:session.accounts?.youtube||null,spotify:session.accounts?.spotify||null}});
+    if(url.pathname==='/auth/spotify/start'){
+      requireProvider('spotify');const state=random(24),verifier=random(48);session.oauth.spotify={state,verifier};const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
+      const auth=new URL('https://accounts.spotify.com/authorize');Object.entries({client_id:process.env.SPOTIFY_CLIENT_ID,response_type:'code',redirect_uri:safeRedirect(process.env.SPOTIFY_REDIRECT_URI,`${BASE}/auth/spotify/callback`),scope:'playlist-modify-private',state,code_challenge_method:'S256',code_challenge:challenge}).forEach(([k,v])=>auth.searchParams.set(k,v));return redirect(res,auth.toString());
+    }
+    if(url.pathname==='/auth/google/start'){
+      requireProvider('google');const state=random(24);session.oauth.google={state};const auth=new URL('https://accounts.google.com/o/oauth2/v2/auth');Object.entries({client_id:process.env.GOOGLE_CLIENT_ID,response_type:'code',redirect_uri:safeRedirect(process.env.GOOGLE_REDIRECT_URI,`${BASE}/auth/google/callback`),scope:'https://www.googleapis.com/auth/youtube.readonly',access_type:'offline',prompt:'consent',include_granted_scopes:'true',state}).forEach(([k,v])=>auth.searchParams.set(k,v));return redirect(res,auth.toString());
+    }
+    if(url.pathname.startsWith('/auth/')&&url.pathname.endsWith('/callback')){
+      const provider=url.pathname.includes('spotify')?'spotify':'google';const pending=session.oauth[provider];if(!pending||url.searchParams.get('state')!==pending.state)return send(res,400,{error:'OAuth state did not match. Start sign-in again.'});if(url.searchParams.has('error'))return redirect(res,`/?auth=${provider}-cancelled`);
+      const redirectUri=safeRedirect(process.env[provider==='spotify'?'SPOTIFY_REDIRECT_URI':'GOOGLE_REDIRECT_URI'],`${BASE}/auth/${provider}/callback`);const params={grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:redirectUri};let authHeader;
+      if(provider==='spotify'){params.client_id=process.env.SPOTIFY_CLIENT_ID;params.code_verifier=pending.verifier;}else{params.client_id=process.env.GOOGLE_CLIENT_ID;params.client_secret=process.env.GOOGLE_CLIENT_SECRET;}
+      const token=await jsonFetch(provider==='spotify'?'https://accounts.spotify.com/api/token':'https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...(authHeader?{Authorization:authHeader}:{})},body:new URLSearchParams(params)});
+      session.tokens[provider==='spotify'?'spotify':'google']={accessToken:token.access_token,refreshToken:token.refresh_token||session.tokens[provider==='spotify'?'spotify':'google']?.refreshToken,expiresAt:Date.now()+token.expires_in*1000};session.oauth[provider]=null;
+      if(provider==='spotify'){session.accounts={...session.accounts,spotify:'Connected Spotify account'};}else{const me=await googleApi(session,'channels',{part:'snippet',mine:true});session.accounts={...session.accounts,youtube:me.items?.[0]?.snippet?.title||'Connected YouTube channel'};}
+      return redirect(res,`/?connected=${provider}`);
+    }
+    if(url.pathname==='/auth/logout'&&req.method==='POST'){
+      const input=await bodyJson(req);const key=input.provider==='youtube'?'google':'spotify';delete session.tokens[key];if(session.accounts)delete session.accounts[input.provider];return send(res,200,{ok:true});
+    }
+    if(url.pathname==='/api/youtube/playlists'&&req.method==='GET'){
+      const out=[];let pageToken;do{const data=await googleApi(session,'playlists',{part:'snippet,contentDetails,status',mine:true,maxResults:50,pageToken});out.push(...(data.items||[]).map(p=>({id:p.id,title:p.snippet?.title||'Untitled playlist',description:p.snippet?.description||'',count:p.contentDetails?.itemCount||0,privacy:p.status?.privacyStatus||'private',image:p.snippet?.thumbnails?.medium?.url||p.snippet?.thumbnails?.default?.url||''})));pageToken=data.nextPageToken;}while(pageToken&&out.length<200);return send(res,200,{playlists:out});
+    }
+    if(url.pathname==='/api/match'&&req.method==='POST'){
+      const input=await bodyJson(req);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid YouTube playlist.'});const source=await youtubePlaylistItems(session,input.playlistId);if(!source.length)return send(res,200,{title:input.title||'Playlist',tracks:[],matched:0,unmatched:0});
+      const tracks=[];for(const track of source){const candidates=await spotifySearch(session,track);const ranked=candidates.map(candidate=>({...candidate,score:score(track,candidate)})).sort((a,b)=>b.score-a.score);const best=ranked[0];tracks.push({...track,match:best&&best.score>=2?best:null,candidates:ranked});}
+      return send(res,200,{title:input.title||'YouTube playlist',tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length});
+    }
+    if(url.pathname==='/api/transfer'&&req.method==='POST'){
+      const input=await bodyJson(req);const name=String(input.name||'').trim().slice(0,100);const uris=[...new Set((Array.isArray(input.uris)?input.uris:[]).filter(u=>typeof u==='string'&&/^spotify:track:[A-Za-z0-9]+$/.test(u)))];if(!name)return send(res,400,{error:'Playlist name is required.'});if(!uris.length)return send(res,400,{error:'Select at least one matched song.'});
+      const created=await spotifyApi(session,'/me/playlists',{method:'POST',body:JSON.stringify({name,description:'Transferred with migrate. Track matches were reviewed in migrate.',public:false})});
+      for(let i=0;i<uris.length;i+=100)await spotifyApi(session,`/playlists/${created.id}/items`,{method:'POST',body:JSON.stringify({uris:uris.slice(i,i+100)})});return send(res,200,{ok:true,name:created.name,count:uris.length,url:created.external_urls?.spotify||null});
+    }
+    if(req.method==='GET'){
+      const file=url.pathname==='/'?'/index.html':url.pathname;const allowed=new Set(['/index.html','/styles.css','/app.js','/privacy.html','/terms.html']);if(!allowed.has(file))return send(res,404,{error:'Not found'});let body;try{body=fs.readFileSync(path.join(PUBLIC,file.slice(1)));}catch{return send(res,404,{error:'Not found'});}res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});return res.end(body);
+    }
+    return send(res,404,{error:'Not found'});
+  } catch(error) {console.error(error);const status=error.status||500;return send(res,status,{error:error.message||'Unexpected server error'});}
+});
+setInterval(()=>{const cutoff=Date.now()-12*60*60*1000;for(const[id,s]of sessions)if(s.lastSeen<cutoff)sessions.delete(id);},60*60*1000).unref();
+server.listen(PORT,'127.0.0.1',()=>console.log(`migrate running at ${BASE}`));

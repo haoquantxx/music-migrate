@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f6f3">
+  <title>migrate — your music, everywhere</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="rail"><a class="brand" href="#" aria-label="migrate home"><span class="brand-mark">m</span><span>migrate</span></a><nav aria-label="Main navigation"><a class="nav-item active" href="#transfer"><span>↗</span> Transfer</a><a class="nav-item" href="#organizer"><span>✦</span> Playlist ideas</a><a class="nav-item" href="#connections"><span>◉</span> Connections</a></nav><div class="rail-bottom"><div class="avatar">♪</div><div><b>Music mover</b><small>Local preview</small></div></div></aside>
+  <main id="transfer">
+    <header class="topbar"><div class="breadcrumbs">Workspace <span>/</span> <b>Transfer music</b></div><div class="top-actions"><span class="help">Private by default</span><div class="avatar small">♪</div></div></header>
+    <section class="intro"><div><div class="eyebrow"><span class="pulse"></span> YOUR MUSIC, IN SYNC</div><h1>Take your music<br><em>with you.</em></h1><p>Bring playlists from YouTube Music to Spotify. Review every match before adding anything to your library.</p></div><div class="intro-art" aria-hidden="true"><div class="art-disc disc-one"></div><div class="art-disc disc-two"></div><span class="music-note">♪</span><span class="sparkle">✳</span></div></section>
+    <div class="prototype-banner"><span>✦</span> Local MVP · Your sign-in happens directly with Google and Spotify. Tokens stay in this app’s memory while it runs.</div>
+    <div class="consent-row"><label><input id="policy-consent" type="checkbox"> I agree to the <a href="/terms.html" target="_blank">Terms</a> and have read the <a href="/privacy.html" target="_blank">Privacy Policy</a>.</label><small>Required before connecting an account</small></div>
+    <section class="transfer-card">
+      <div class="card-head"><div><div class="step-label"><span>01</span> CONNECT YOUR SERVICES</div><h2>Bring YouTube Music to Spotify</h2></div><div class="secure"><span>▣</span> No passwords are shared</div></div>
+      <div class="connections" id="connections">
+        <div class="service-box provider-box"><label>YOUR YOUTUBE MUSIC SOURCE</label><div class="provider-row"><span class="service-mark youtube">▶</span><div class="provider-title"><b>YouTube Music</b><small id="google-account">Not connected</small></div><a class="connect provider-connect" href="/auth/google/start" id="google-connect">Connect Google account ↗</a></div></div>
+        <div class="service-box provider-box"><label>YOUR SPOTIFY DESTINATION</label><div class="provider-row"><span class="service-mark spotify">●</span><div class="provider-title"><b>Spotify</b><small id="spotify-account">Not connected</small></div><a class="connect provider-connect" href="/auth/spotify/start" id="spotify-connect">Connect Spotify ↗</a></div></div>
+      </div>
+      <div class="divider"></div>
+      <div class="selection-head"><div><div class="step-label"><span>02</span> CHOOSE A PLAYLIST</div><h3>Your YouTube playlists</h3></div><button class="text-button" id="refresh-playlists" disabled>↻ Refresh</button></div>
+      <div id="playlist-message" class="empty-state">Connect Google to see playlists from your YouTube channel.</div>
+      <div class="playlist-list" id="playlist-list"></div>
+      <div class="card-foot"><span class="selection-count" id="selection-count">Connect both services to get started</span><button class="primary-btn" id="review-transfer" disabled>Review track matches <span>→</span></button></div>
+    </section>
+    <section class="organizer" id="organizer" aria-labelledby="organizer-title"><div class="organizer-copy"><div class="step-label"><span>✦</span> PLAYLIST IDEAS <span class="preview-tag">PREVIEW</span></div><h2 id="organizer-title">A little order for your music.</h2><p>Explore some sample playlists grouped around moods and moments.</p><button class="suggest-btn" id="generate-suggestions"><span>✧</span> Show playlist ideas <span class="arrow">→</span></button></div><div class="suggestions" id="suggestions" aria-live="polite"><div class="suggestion-empty"><span>✧</span><div><b>Make your listening feel fresh</b><small>Sample ideas for a tidier library.</small></div></div></div><div class="organizer-note">Example ideas only · Playlist analysis and AI aren’t connected yet</div></section>
+    <div class="service-note"><span>◈</span> YouTube’s API may not expose every YouTube Music mix or saved collection. Unmatched tracks are skipped unless you choose a match.</div>
+    <footer>Made for the love of music <span>·</span> <a href="/privacy.html">Privacy</a> <span>·</span> <a href="/terms.html">Terms</a> <span>·</span> <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms</a></footer>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="match-dialog"><button class="dialog-close" aria-label="Close">×</button><div class="dialog-icon">♫</div><div class="step-label"><span>03</span> REVIEW BEFORE TRANSFER</div><h2 id="match-title">Track matches</h2><p id="match-summary">Choose which Spotify matches to add. Only selected tracks will be copied.</p><label class="name-label" for="target-name">NEW SPOTIFY PLAYLIST NAME</label><input class="target-name" id="target-name" maxlength="100" value="" placeholder="Playlist name"><div class="match-list" id="match-list"></div><div class="match-actions"><span id="match-count">0 tracks selected</span><button class="primary-btn" id="create-playlist">Create private playlist <span>→</span></button></div><div class="transfer-success" id="transfer-success" hidden></div></dialog>
+  <script src="app.js"></script>
+</body>
+</html>
