@@ -146,7 +146,16 @@ const server=http.createServer(async(req,res)=>{
     }
     if(url.pathname==='/api/transfer'&&req.method==='POST'){
       const input=await bodyJson(req);const destination=input.destination==='apple'?'apple':'spotify';const name=String(input.name||'').trim().slice(0,100);const validUri=destination==='apple'?/^apple:song:[A-Za-z0-9.-]+$/:/^spotify:track:[A-Za-z0-9]+$/;const uris=[...new Set((Array.isArray(input.uris)?input.uris:[]).filter(uri=>typeof uri==='string'&&validUri.test(uri)))];if(!name)return send(res,400,{error:'Playlist name is required.'});if(!uris.length)return send(res,400,{error:'Select at least one matched song.'});
-      if(destination==='spotify'){const created=await spotifyApi(session,'/me/playlists',{method:'POST',body:JSON.stringify({name,description:'Transferred with migrate. Track matches were reviewed in migrate.',public:false})});for(let i=0;i<uris.length;i+=100)await spotifyApi(session,`/playlists/${created.id}/items`,{method:'POST',body:JSON.stringify({uris:uris.slice(i,i+100)})});return send(res,200,{ok:true,name:created.name,count:uris.length,url:created.external_urls?.spotify||null});}
+      if(destination==='spotify'){
+        const created=await spotifyApi(session,'/me/playlists',{method:'POST',body:JSON.stringify({name,description:'Transferred with migrate. Track matches were reviewed in migrate.',public:false})});
+        if(!created.id)throw new Error('Spotify did not return the new playlist ID.');
+        // Reapply the private setting explicitly before adding tracks. Spotify has
+        // occasionally surfaced a newly created playlist as public in the client
+        // even when the create request included public:false.
+        await spotifyApi(session,`/playlists/${encodeURIComponent(created.id)}`,{method:'PUT',body:JSON.stringify({public:false})});
+        for(let i=0;i<uris.length;i+=100)await spotifyApi(session,`/playlists/${created.id}/items`,{method:'POST',body:JSON.stringify({uris:uris.slice(i,i+100)})});
+        return send(res,200,{ok:true,name:created.name,count:uris.length,privacy:'private',url:created.external_urls?.spotify||null});
+      }
       if(!session.tokens.apple?.userToken)return send(res,401,{error:'Connect Apple Music before creating a playlist.'});const appleIds=uris.map(uri=>uri.slice('apple:song:'.length));const created=await appleApi(session,'/v1/me/library/playlists',{method:'POST',body:JSON.stringify({attributes:{name,description:'Transferred with migrate. Track matches were reviewed in migrate.',isPublic:false},relationships:{tracks:{data:appleIds.map(id=>({id,type:'songs'}))}}})},true);const playlist=created.data?.[0];return send(res,200,{ok:true,name:playlist?.attributes?.name||name,count:appleIds.length,url:playlist?.attributes?.url||null});
     }
     if(req.method==='GET'){
