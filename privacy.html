@@ -1,1 +1,34 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy Policy · migrate</title><link rel="stylesheet" href="styles.css"></head><body class="policy-page"><main class="policy"><a class="brand" href="/"><span class="brand-mark">m</span><span>migrate</span></a><h1>Privacy Policy</h1><p class="policy-date">Local testing version · November 29, 2026</p><p>migrate is a local music playlist transfer prototype. This policy explains what it handles when you connect Google/YouTube and Spotify accounts.</p><h2>Information used</h2><p>With your permission, migrate reads playlist names, descriptions, track/video titles, channel or artist names, and video identifiers from playlists visible through your YouTube channel. It searches Spotify’s catalog for possible track matches and, only after you review and confirm, creates a private Spotify playlist with the tracks you selected.</p><h2>Optional AI playlist analysis</h2><p>AI analysis is optional and starts only when you choose Analyze selected playlist. The app sends track titles, artist/channel names, YouTube video IDs, your written organization request, and any saved local sorting preferences to the AI provider configured in your local .env file (OpenAI, Anthropic, or Google Gemini). It does not send your music-service access tokens. Your provider may retain or process submitted data under its own terms and privacy policy, and API usage may incur charges. Suggestions are displayed for review and do not change a music-service playlist unless you separately choose to continue through the transfer review.</p><h2>How information is handled</h2><p>This development version runs on your computer. OAuth tokens and temporary session data are kept in server memory and are cleared when the server stops or the session expires. Playlist data and matches are not written to a database. OAuth credentials are entered only on Google and Spotify pages; migrate never receives your account password.</p><p>Requests go directly from this local app to Google/YouTube and Spotify APIs. Those providers handle information under their own policies: <a href="https://policies.google.com/privacy">Google Privacy Policy</a> and <a href="https://www.spotify.com/legal/privacy-policy/">Spotify Privacy Policy</a>. If AI analysis is enabled, your configured model provider also receives the data described above.</p><h2>Your choices</h2><p>You can leave AI unconfigured, remove the local preference file, decline account access, disconnect an account in the app, or revoke access in your Google or Spotify account settings. Disconnecting removes that provider’s token from the running app session. A playlist already created in Spotify remains there until you remove it.</p><h2>Contact</h2><p>This prototype has no hosted operator or support inbox. For this local build, stop the app to clear its in-memory tokens and data.</p><p><a href="/">← Back to migrate</a></p></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Privacy Policy · migrate</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="policy-page">
+  <main class="policy">
+    <a class="brand" href="/"><span class="brand-mark">m</span><span>migrate</span></a>
+    <h1>Privacy Policy</h1>
+    <p class="policy-date">Local testing version · November 29, 2026</p>
+    <p>migrate is a local music playlist transfer prototype. This policy explains what it handles when you connect accounts or import track lists.</p>
+
+    <h2>Information used</h2>
+    <p>With your permission, migrate reads playlist names, track titles, artist names, and track identifiers from the YouTube playlist or QQ Music playlist you select. For NetEase Cloud Music, you can paste track metadata into the app. It searches Spotify or Apple Music for possible matches and creates a private destination playlist only after you review and confirm the selected tracks.</p>
+
+    <h2>Optional AI playlist analysis</h2>
+    <p>AI analysis starts only when you choose Analyze selected playlist. The app sends track titles, artist names, source track identifiers, your written organization request, and any saved local sorting preferences to the AI provider configured in your local .env file (OpenAI, Anthropic, or Google Gemini). It does not send music-service access tokens or the QQ API key to the AI provider. The provider may retain or process submitted data under its own terms and privacy policy, and API usage may incur charges. Suggestions do not change a music-service playlist unless you continue through the transfer review.</p>
+
+    <h2>How information is handled</h2>
+    <p>This development version runs on your computer. Google and Spotify OAuth tokens, the Apple Music user token, and temporary session data stay in server memory and are cleared when the server stops or the session expires. Apple Music developer tokens are signed locally from your private key; that key stays on your computer. The QQ Music API key is sent from the local server to Tencent Music's official API when you load a QQ playlist. Playlist data and matches are not written to a database.</p>
+    <p>Sign in directly with Google, Spotify, and Apple Music. migrate never receives your account passwords. Requests go to Google/YouTube, Spotify, Apple Music, Tencent Music, and—only when you run AI analysis—the AI provider you configured. These services handle information under their own policies: <a href="https://policies.google.com/privacy">Google</a>, <a href="https://www.spotify.com/legal/privacy-policy/">Spotify</a>, <a href="https://www.apple.com/legal/privacy/">Apple</a>, and <a href="https://www.tencent.com/en-us/privacy-policy.html">Tencent</a>.</p>
+
+    <h2>Your choices</h2>
+    <p>You can leave AI unconfigured, remove your local preference file or QQ API key, decline account access, disconnect an account, or revoke access in the related account settings. A playlist already created on Spotify or Apple Music remains there until you remove it.</p>
+
+    <h2>Contact</h2>
+    <p>This prototype has no hosted operator or support inbox. For this local build, stop the app to clear its in-memory tokens and data.</p>
+    <p><a href="/">← Back to migrate</a></p>
+  </main>
+</body>
+</html>
