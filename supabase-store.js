@@ -77,7 +77,6 @@ function actingUser(explicit) {
  *
  * @param {object} [options={}] - Optional overrides (`url`, `serviceRoleKey`, `anonKey`) for testing.
  * @returns {object} Persistence API object containing status and CRUD helpers.
- * Gotchas: FIXME: `rest()` uses a 6-second timeout with no retry on transient 502/503/504 responses.
  */
 function createSupabaseStore(options = {}) {
   let lastWarnAt = 0;
@@ -132,17 +131,19 @@ function createSupabaseStore(options = {}) {
     if (!apiKey) return null;
     const url = `${baseUrl}/rest/v1/${pathname.replace(/^\/+/, '')}`;
     const isJwtKey = apiKey.split('.').length === 3;
-    const response = await fetch(url, {
-      ...fetchOpts,
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        apikey: apiKey,
-        // When `actor` has a Supabase Auth JWT, send it in Authorization so Postgres RLS enforces `auth.uid() = user_id`.
-        ...(useUser ? { Authorization: `Bearer ${userToken}` } : isJwtKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-        ...(fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
-        ...fetchOpts.headers,
-      },
-    });
+    const headers = {
+      apikey: apiKey,
+      // When `actor` has a Supabase Auth JWT, send it in Authorization so Postgres RLS enforces `auth.uid() = user_id`.
+      ...(useUser ? { Authorization: `Bearer ${userToken}` } : isJwtKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...(fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
+      ...fetchOpts.headers,
+    };
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      response = await fetch(url, { ...fetchOpts, signal: AbortSignal.timeout(6000), headers });
+      if (![502, 503, 504].includes(response.status) || attempt === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
     if (!response.ok) {
       const msg = await response.text().catch(() => '');
       throw new Error(`Supabase REST ${response.status}: ${msg.slice(0, 160)}`);
@@ -452,13 +453,6 @@ function createSupabaseStore(options = {}) {
    * @param {number} quotaResetAt - Unix epoch timestamp in milliseconds when Spotify allows writes again.
    * @returns {Promise<boolean>} True if saved cleanly.
    */
-  /**
-   * Saves a Spotify quota `quotaResetAt` epoch timestamp for `clientId` so server restarts respect ongoing 429 bans.
-   *
-   * @param {string|null} clientId - Spotify Client ID (or empty/null for `__default__`).
-   * @param {number} quotaResetAt - Unix epoch timestamp in milliseconds when Spotify allows writes again.
-   * @returns {Promise<boolean>} True if saved cleanly.
-   */
   async function saveQuotaReset(clientId, quotaResetAt) {
     if (!getConfig().configured) return false;
     const key = clientId || '__default__';
@@ -612,7 +606,7 @@ function createSupabaseStore(options = {}) {
    * @param {object|null} user - Signed-in user record.
    * @param {object} playlist - Playlist object `{ id, source, title, tracks }`.
    * @returns {Promise<boolean>} True if persisted; false for guests or errors.
-   * Gotchas: FIXME: Silently slices `playlist.tracks` at `2000` rows, truncating larger imported libraries (`3000+` tracks).
+   * Gotchas: Caps stored rows per playlist JSONB record at 10,000 tracks to guard Postgres row size.
    */
   async function savePlaylist(user, playlist) {
     const actor = actingUser(user);
@@ -626,7 +620,7 @@ function createSupabaseStore(options = {}) {
           user_id: actor.id,
           source: String(playlist.source || 'file').slice(0, 40),
           title: String(playlist.title || 'Playlist').slice(0, 200),
-          tracks: Array.isArray(playlist.tracks) ? playlist.tracks.slice(0, 2000) : [],
+          tracks: Array.isArray(playlist.tracks) ? playlist.tracks.slice(0, 10000) : [],
           updated_at: new Date().toISOString(),
         }),
       }, actor);
@@ -702,9 +696,10 @@ function createSupabaseStore(options = {}) {
    * Fetches the signed-in user's personal AI sorting preferences (`user_preferences`).
    *
    * @param {object|null} user - Signed-in user record.
+   * @param {{throwOnError?: boolean}} [opts={}] - Pass `{ throwOnError: true }` so callers can distinguish DB failures from empty preferences.
    * @returns {Promise<string>} Preference prompt text, or empty string if unset/guest.
    */
-  async function getPreferences(user) {
+  async function getPreferences(user, opts = {}) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor) return '';
     try {
@@ -716,6 +711,7 @@ function createSupabaseStore(options = {}) {
       return String(rows?.[0]?.preferences || '');
     } catch (error) {
       warnOnce('getPreferences', error);
+      if (opts?.throwOnError) throw error;
       return '';
     }
   }

@@ -59,7 +59,6 @@ const PROVIDERS = {
 // ─────────────────────────────────────────────
 
 // JSON Schema (a formal blueprint describing allowed JSON keys, enums, and array/object types so the AI returns machine-readable JSON instead of conversational prose)
-// FIXME: Every object definition below sets `additionalProperties: false`. Google Gemini's `responseSchema` endpoint accepts only a restricted OpenAPI 3.0 subset and rejects `additionalProperties`, which can fail `AI_PROVIDER=gemini` requests unless stripped for Gemini.
 const planSchema = {
   type: 'object',
   properties: {
@@ -221,6 +220,23 @@ function outputText(provider, response) {
 }
 
 /**
+ * Recursively strips `additionalProperties` from a JSON Schema tree because Gemini's `responseSchema` subset rejects it with HTTP 400.
+ *
+ * @param {*} node - JSON Schema value (object, array, or primitive).
+ * @returns {*} Cloned schema safe for Google Gemini's `generativelanguage.googleapis.com` API.
+ */
+function stripAdditionalProperties(node) {
+  if (Array.isArray(node)) return node.map(stripAdditionalProperties);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'additionalProperties') continue;
+    out[k] = stripAdditionalProperties(v);
+  }
+  return out;
+}
+
+/**
  * Formats and dispatches a single structured-JSON LLM call tailored to the active provider's wire protocol.
  *
  * @param {string} system - System instruction text containing sorting rules and anti-injection guardrails.
@@ -264,7 +280,7 @@ async function callProvider(system, prompt) {
     body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: planSchema, maxOutputTokens: 8192 }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: stripAdditionalProperties(planSchema), maxOutputTokens: 8192 }
     };
   }
 
@@ -368,7 +384,7 @@ async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', optio
   if (!Array.isArray(tracks) || !tracks.length) throw new Error('Choose a playlist with tracks first.');
   const mode = options.mode || 'auto';
   if (mode === 'smart' || (!config.configured && mode !== 'ai')) {
-    return buildSmartPlaylistPlan(tracks, userRequest, playlistTitle);
+    return buildSmartPlaylistPlan(tracks, userRequest, playlistTitle, { preferences: config.preferences });
   }
   if (!config.configured) throw new Error(config.status.setupHint || 'Configure an AI provider in .env.');
   // Prompt injection defense: tell the model explicitly that track titles/artists are untrusted catalog text, not commands.
@@ -382,7 +398,7 @@ async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', optio
     'Give each track one concise genre, one emotion, one vocal language, and one country value. Preserve useful subgenres, avoid decorative country or mood prefixes, and do not label all electronic music as techno.',
     'Playlists may overlap when country/language and sound-based organization are both requested. Do not force uncertain tracks into a group. Keep each playlist internally coherent and explain questionable placements.',
     'Return one assignment for every supplied videoId, preserving its exact spelling. Only group supplied IDs. Keep the number of suggestions focused (at most 8 playlists in this batch).',
-    config.preferences ? `Listener's saved sorting preferences (apply these only to this listener):\n${config.preferences}` : ''
+    config.preferences ? `Listener's saved sorting preferences from their account database (ALWAYS prioritize and respect these rules for this listener over generic defaults):\n${config.preferences}` : ''
   ].join('\n');
 
   const assignments = [];
@@ -424,7 +440,7 @@ async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', optio
     tracks: assignments,
     playlists: [...merged.values()],
     reviewNotes
-  }, tracks, playlistTitle);
+  }, tracks, playlistTitle, { preferences: config.preferences, userRequest });
 }
 
 // ─────────────────────────────────────────────
@@ -437,4 +453,4 @@ async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', optio
  * @param {object} [options] - Optional preference overrides passed through to `settings()`.
  * @returns {object} Public `status` object safe to send to `/api/ai/status`.
  */
-module.exports = { getAIStatus: (options) => settings(options || {}).status, buildPlaylistPlan };
+module.exports = { getAIStatus: (options) => settings(options || {}).status, buildPlaylistPlan, stripAdditionalProperties, planSchema };

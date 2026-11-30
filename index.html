@@ -311,6 +311,20 @@
                 <button class="rollback-btn audit-btn" id="audit-playlist" type="button" disabled>Audit vibes &amp; clashes</button>
               </div>
               <small class="ai-provider-status" id="ai-provider-status">Checking smart sorting engine…</small>
+              <details class="saved-prefs-panel" id="saved-prefs-panel">
+                <summary><span>Saved account sorting preferences</span><span class="ai-category" id="saved-prefs-badge">Guest</span></summary>
+                <div class="saved-prefs-body" id="saved-prefs-signed-in" hidden>
+                  <label class="ai-prompt-label" for="saved-preferences">Personal rules remembered from the database for <span id="saved-prefs-user">your account</span></label>
+                  <textarea id="saved-preferences" maxlength="8000" rows="6" placeholder="Example: Do not group old European songs together; keep distinct eras separate. Group Chinese-language songs together."></textarea>
+                  <div class="organizer-actions">
+                    <button class="rollback-btn" id="save-preferences" type="button">Save preferences to account</button>
+                    <small class="saved-prefs-status" id="saved-prefs-status">Applied automatically every time you sort or audit.</small>
+                  </div>
+                </div>
+                <div class="saved-prefs-body" id="saved-prefs-guest">
+                  <p class="field-help"><a href="/signin">Sign in</a> to save personal sorting rules to your database profile so every user keeps their own rules separate.</p>
+                </div>
+              </details>
             </div>
             <div class="suggestions" id="suggestions" aria-live="polite">
               <div class="suggestion-empty"><span aria-hidden="true">✧</span><div><b>Smart sorting and vibe audit appear here</b><small>Load any playlist in Library, then audit or split it.</small></div></div>

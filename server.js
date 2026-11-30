@@ -903,12 +903,12 @@ async function appleSearch(session,source) {
  * @param {string} title - Display playlist title.
  * @param {Array<object>} tracks - Parsed raw track objects.
  * @returns {{id: string, title: string, count: number, privacy: string, source: string}} Saved playlist summary.
- * Gotchas: Truncates tracks at 2000 (`source === 'file'`) or 500 otherwise.
+ * Gotchas: Truncates non-file imports at 500 and file imports at 10,000 tracks.
  */
 function saveImportedPlaylist(session,source,title,tracks) {
   session.importedPlaylists ||= new Map();
-  // FIXME: Truncates non-file imports to 500 tracks and file imports to 2,000 tracks instead of chunking large libraries (e.g. 3,000+ liked songs).
-  const limit=source==='file'?2000:500;
+  // FIXME: Still truncates non-file imports (QQ/NetEase) at 500 tracks instead of paging/chunking unboundedly.
+  const limit=source==='file'?10000:500;
   const playlistId=`${source}-${random(9)}`;
   const normalized=tracks.slice(0,limit).map((track,index)=>{
     const durMs=parseDurationMs(track.durationMs??track.duration);
@@ -1034,7 +1034,7 @@ async function handleRequest(req,res,url,session){
       const qState=getSpotifyQuotaState(activeId);const retryAfter=qState.quotaResetAt>Date.now()?Math.ceil((qState.quotaResetAt-Date.now())/1000):0;
       return send(res,200,{ok:true,spotifyConfigured:Boolean(activeId),spotifyCustomClientId:Boolean(session.spotifyClientId),spotifyClientIdHint:maskClientId(activeId),spotifyQuotaRetryAfter:retryAfter,disconnected:activeId!==prevId});
     }
-    if(url.pathname==='/api/ai/status'&&req.method==='GET')return send(res,200,getAIStatus(auth.aiPreferenceOptions(session)));
+    if(url.pathname==='/api/ai/status'&&req.method==='GET'){if(session.user&&typeof auth.syncUserPreferences==='function')await auth.syncUserPreferences(session);return send(res,200,getAIStatus(auth.aiPreferenceOptions(session)));}
     if(url.pathname==='/api/apple/developer-token'){
       // Security layers protecting `.p8`-signed Apple Music developer tokens from third-party scraping:
       // 1) POST only, 2) existing session cookie, 3) same-origin check, 4) per-session token match, 5) explicit consent, 6) 10/hour cap.
@@ -1159,8 +1159,10 @@ async function handleRequest(req,res,url,session){
       if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});
       const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);
       if(!source.length)return send(res,400,{error:'This playlist has no available tracks to audit.'});
+      if(session.user&&typeof auth.syncUserPreferences==='function')await auth.syncUserPreferences(session);
       const title=String(input.title||'Music playlist').slice(0,120);
-      const audit=auditPlaylist(source,title);
+      const userRequest=String(input.request||'').trim().slice(0,1000);
+      const audit=auditPlaylist(source,title,{preferences:auth.aiPreferenceOptions(session).preferences,userRequest});
       if(session.user)void supabase.saveSortResult(session.user,{kind:'audit',source:sourceProvider,playlistId:input.playlistId,playlistTitle:title,payload:{summary:audit.summary||null}});
       return send(res,200,{...audit,sourceTracks:source,source:sourceProvider,sourcePlaylist:title});
     }
@@ -1189,7 +1191,7 @@ async function handleRequest(req,res,url,session){
     }
     if(url.pathname==='/api/ai/suggest'&&req.method==='POST'){
       // FIXME: Executes AI provider batching synchronously inside the request handler, risking timeouts on very large playlists.
-      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'Music playlist').slice(0,120);const mode=['smart','ai','auto'].includes(input.mode)?input.mode:'auto';const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title,{mode,...auth.aiPreferenceOptions(session)});const ai=getAIStatus(auth.aiPreferenceOptions(session));const isBuiltIn=plan.engine==='built-in-rules';if(session.user)void supabase.saveSortResult(session.user,{kind:'suggest',source:sourceProvider,playlistId:input.playlistId,playlistTitle:title,payload:{summary:plan.summary,names:(plan.playlists||[]).map(p=>p.name)}});return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:isBuiltIn?'Built-in Smart Engine':ai.provider,model:isBuiltIn?'taxonomy-v1':ai.model,sourcePlaylist:title});
+      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});if(session.user&&typeof auth.syncUserPreferences==='function')await auth.syncUserPreferences(session);const title=String(input.title||'Music playlist').slice(0,120);const mode=['smart','ai','auto'].includes(input.mode)?input.mode:'auto';const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title,{mode,...auth.aiPreferenceOptions(session)});const ai=getAIStatus(auth.aiPreferenceOptions(session));const isBuiltIn=plan.engine==='built-in-rules';if(session.user)void supabase.saveSortResult(session.user,{kind:'suggest',source:sourceProvider,playlistId:input.playlistId,playlistTitle:title,payload:{summary:plan.summary,names:(plan.playlists||[]).map(p=>p.name)}});return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:isBuiltIn?'Built-in Smart Engine':ai.provider,model:isBuiltIn?'taxonomy-v1':ai.model,sourcePlaylist:title});
     }
     if(url.pathname==='/api/history'&&req.method==='GET'){
       const remote=await supabase.listTransfers(session.id);

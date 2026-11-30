@@ -450,10 +450,10 @@ function stemName(filename) {
  *
  * @param {Array<{name: string, content: string}>} [files=[]] - Uploaded file descriptors `{ name, content }`.
  * @returns {Array<{title: string, tracks: Array<object>}>} Parsed playlists ready for workspace storage.
- * Gotchas: Throws if a JSON file fails parsing;
- * FIXME: Hard `.slice(0, 2000)` caps below silently discard tracks past 2,000 rows per playlist (for example, a 3,000-song Takeout Liked Music file).
+ * Gotchas: Throws if a JSON file fails parsing and caps parsed rows at 10,000 per playlist to bound memory.
  */
 function parseImportedFiles(files = []) {
+  const MAX_TRACKS_PER_PLAYLIST = 10000;
   const playlists = [];
   for (const file of files) {
     const name = String(file?.name || 'playlist.csv');
@@ -491,7 +491,7 @@ function parseImportedFiles(files = []) {
           )
         )
         .filter((t) => t.title)
-        .slice(0, 2000);
+        .slice(0, MAX_TRACKS_PER_PLAYLIST);
       if (tracks.length) playlists.push({ title, tracks });
       continue;
     }
@@ -570,11 +570,11 @@ function parseImportedFiles(files = []) {
             const [onlyKey, onlyTracks] = [...grouped.entries()][0];
             playlists.push({
               title: grouped.size === 1 && name.toLowerCase().includes('_playlist') ? defaultTitle : onlyKey,
-              tracks: onlyTracks.slice(0, 2000),
+              tracks: onlyTracks.slice(0, MAX_TRACKS_PER_PLAYLIST),
             });
           } else {
             for (const [pName, pTracks] of grouped.entries()) {
-              if (pTracks.length) playlists.push({ title: pName.replace(/_/g, ' '), tracks: pTracks.slice(0, 2000) });
+              if (pTracks.length) playlists.push({ title: pName.replace(/_/g, ' '), tracks: pTracks.slice(0, MAX_TRACKS_PER_PLAYLIST) });
             }
           }
           continue;
@@ -594,7 +594,7 @@ function parseImportedFiles(files = []) {
         return normalizeNeutralTrack({ title: parts[0], artist: parts.slice(1).join(' - ') }, idx);
       })
       .filter((t) => t.title)
-      .slice(0, 2000);
+      .slice(0, MAX_TRACKS_PER_PLAYLIST);
     if (fallbackTracks.length) playlists.push({ title: stemName(name), tracks: fallbackTracks });
   }
   return playlists;

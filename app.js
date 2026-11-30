@@ -145,12 +145,12 @@ function renderPlaylists(items){sourcePlaylists=items;selectedPlaylist=null;aiPl
  */
 function renderSpotifyByoc(status){const redirectEl=$('#spotify-redirect-hint');if(redirectEl)redirectEl.textContent=`${location.origin}/auth/spotify/callback`;const badge=$('#spotify-client-badge');if(badge){badge.textContent=status.spotifyCustomClientId?`(Custom · ${status.spotifyClientIdHint})`:status.spotifyConfigured?`(Default · ${status.spotifyClientIdHint})`:'(Not set)';}const input=$('#spotify-client-id-input');if(input&&status.spotifyCustomClientId&&!input.value){try{const saved=localStorage.getItem(customClientStorageKey)||'';if(saved)input.value=saved;}catch{}}}
 /**
- * Fetches `/api/status`, restores any saved custom Spotify Client ID into the session, and updates connection/quota UI.
+ * Fetches `/api/status`, restores any saved custom Spotify Client ID into the session, syncs account preferences panel, and updates connection/quota UI.
  *
  * @returns {Promise<void>}
  * Gotchas: FIXME: Silently swallows errors when auto-applying a stale `localStorage` custom Client ID instead of notifying the user.
  */
-async function loadStatus(){try{let status=await api('/api/status');try{const savedId=localStorage.getItem(customClientStorageKey)||'';if(savedId&&!status.spotifyCustomClientId&&!status.spotify){await api('/api/spotify/client-id',{method:'POST',body:JSON.stringify({clientId:savedId})});status=await api('/api/status');}}catch{}const dbNote=$('#db-status-note');if(dbNote)dbNote.textContent=status.database?.configured?`Database: Supabase Postgres (${status.database.host})`:'Database: Local cache only';appleConfigured=Boolean(status.appleConfigured);appleSessionToken=status.appleSessionToken||'';qqConfigured=Boolean(status.qqConfigured);$('#destination-service').querySelector('option[value="apple"]').disabled=!appleConfigured&&!status.apple;setConnection('youtube',status.youtube,status.accounts?.youtube);setConnection('spotify',status.spotify,status.accounts?.spotify);renderSpotifyByoc(status);if(status.spotifyQuotaRetryAfter>0){$('#spotify-account').textContent=`${status.spotify?'Connected · ':''}Quota resets in ${formatWaitDuration(status.spotifyQuotaRetryAfter)} · or use your own Client ID`;if(!status.spotifyCustomClientId)$('#spotify-byoc-panel')?.setAttribute('open','');}setConnection('apple',status.apple,status.accounts?.apple);$('#qq-account').textContent=qqConfigured?'Official personal API key configured':'Set QQMUSIC_API_KEY in .env';if(!appleConfigured&&!status.apple)$('#apple-account').textContent='Set up Apple developer credentials to connect';await updateSourceUI();}catch(error){showToast(error.message);}}
+async function loadStatus(){try{let status=await api('/api/status');try{const savedId=localStorage.getItem(customClientStorageKey)||'';if(savedId&&!status.spotifyCustomClientId&&!status.spotify){await api('/api/spotify/client-id',{method:'POST',body:JSON.stringify({clientId:savedId})});status=await api('/api/status');}}catch{}const dbNote=$('#db-status-note');if(dbNote)dbNote.textContent=status.database?.configured?`Database: Supabase Postgres (${status.database.host})`:'Database: Local cache only';appleConfigured=Boolean(status.appleConfigured);appleSessionToken=status.appleSessionToken||'';qqConfigured=Boolean(status.qqConfigured);$('#destination-service').querySelector('option[value="apple"]').disabled=!appleConfigured&&!status.apple;setConnection('youtube',status.youtube,status.accounts?.youtube);setConnection('spotify',status.spotify,status.accounts?.spotify);renderSpotifyByoc(status);if(status.spotifyQuotaRetryAfter>0){$('#spotify-account').textContent=`${status.spotify?'Connected · ':''}Quota resets in ${formatWaitDuration(status.spotifyQuotaRetryAfter)} · or use your own Client ID`;if(!status.spotifyCustomClientId)$('#spotify-byoc-panel')?.setAttribute('open','');}setConnection('apple',status.apple,status.accounts?.apple);$('#qq-account').textContent=qqConfigured?'Official personal API key configured':'Set QQMUSIC_API_KEY in .env';if(!appleConfigured&&!status.apple)$('#apple-account').textContent='Set up Apple developer credentials to connect';await syncAccountPreferencesUI(status);await updateSourceUI();}catch(error){showToast(error.message);}}
 /**
  * Switches visible import panels (`file`, `qq`, `netease`) vs OAuth refresh controls when the source service changes.
  *
@@ -447,11 +447,70 @@ $('.dialog-close').addEventListener('click',()=>{dialog.close();resetDialog();})
 // ─────────────────────────────────────────────
 
 /**
+ * Populates `#saved-preferences` from `GET /api/preferences` for signed-in users or shows the guest notice cleanly.
+ *
+ * @param {object} status - Payload from `GET /api/status`.
+ * @returns {Promise<void>}
+ */
+async function syncAccountPreferencesUI(status){
+  const signedInEl=$('#saved-prefs-signed-in');const guestEl=$('#saved-prefs-guest');
+  const badge=$('#saved-prefs-badge');const userEl=$('#saved-prefs-user');
+  const textarea=$('#saved-preferences');const note=$('#saved-prefs-status');
+  if(!signedInEl||!guestEl)return;
+  if(!status?.user){
+    signedInEl.hidden=true;guestEl.hidden=false;
+    if(badge)badge.textContent='Guest';
+    if(textarea)textarea.value='';
+    return;
+  }
+  signedInEl.hidden=false;guestEl.hidden=true;
+  if(userEl)userEl.textContent=status.user.email||'your account';
+  if(badge)badge.textContent='Account';
+  try{
+    const data=await api('/api/preferences');
+    const text=String(data.preferences||'');
+    if(textarea)textarea.value=text;
+    if(badge)badge.textContent=text.trim()?'Saved in DB':'Not set';
+    if(note)note.textContent=text.trim()?'Loaded from database — respected on every sort and audit.':'No saved rules yet. Add rules below and click Save.';
+  }catch(error){
+    if(note)note.textContent=error.message||'Could not load saved preferences.';
+  }
+}
+$('#save-preferences')?.addEventListener('click',async()=>{
+  const textarea=$('#saved-preferences');const btn=$('#save-preferences');
+  const badge=$('#saved-prefs-badge');const note=$('#saved-prefs-status');
+  if(!textarea||!btn)return;
+  btn.disabled=true;
+  try{
+    const result=await api('/api/preferences',{method:'PUT',body:JSON.stringify({preferences:textarea.value})});
+    const text=String(result.preferences||'');
+    textarea.value=text;
+    if(badge)badge.textContent=text.trim()?'Saved in DB':'Cleared';
+    if(note)note.textContent=text.trim()?'Saved to your account database and active for future sorts.':'Saved preferences cleared.';
+    await loadAiStatus();
+    showToast(text.trim()?'Sorting preferences saved to your account.':'Saved preferences cleared.');
+  }catch(error){showToast(error.message);}
+  finally{btn.disabled=false;}
+});
+/**
+ * Formats an optional pill summarizing saved DB preference rules honored during sorting or auditing.
+ *
+ * @param {object} meta - `appliedPreferences` descriptor returned by `/api/sort/audit` or `/api/ai/suggest`.
+ * @returns {string} HTML pill markup or empty string.
+ */
+function renderAppliedPrefsNote(meta){
+  if(!meta)return '';
+  const rules=Array.isArray(meta.rules)?meta.rules:[];
+  if(!meta.hasSavedPreferences&&!rules.length)return '';
+  const summary=rules.length?rules.join(' · '):'Saved account preferences applied';
+  return `<div class="audit-pill-row"><span class="audit-pill">Preferences: ${escapeHtml(summary)}</span></div>`;
+}
+/**
  * Updates Smart-sort / Audit buttons and displays whether built-in Smart Rules or Hybrid LLM mode is active.
  *
  * @returns {void}
  */
-function updateAiState(){const suggestBtn=$('#generate-suggestions');const auditBtn=$('#audit-playlist');const src=selectedPlaylist?.source||sourceService;const canRun=!aiWorking&&isSourceReady(src)&&Boolean(selectedPlaylist);if(suggestBtn)suggestBtn.disabled=!canRun;if(auditBtn)auditBtn.disabled=!canRun;const status=$('#ai-provider-status');if(!status)return;if(aiStatus.llmConfigured){status.textContent=`Hybrid mode: ${aiStatus.provider} · ${aiStatus.model} + Vibe Guardrails${aiStatus.personalPreferencesLoaded?' · saved preferences loaded':''}`;}else{status.textContent=`Built-in Smart Engine · ${aiStatus.model||'taxonomy-v1'} ready (0 API key needed · optional LLM in .env)`;}}
+function updateAiState(){const suggestBtn=$('#generate-suggestions');const auditBtn=$('#audit-playlist');const src=selectedPlaylist?.source||sourceService;const canRun=!aiWorking&&isSourceReady(src)&&Boolean(selectedPlaylist);if(suggestBtn)suggestBtn.disabled=!canRun;if(auditBtn)auditBtn.disabled=!canRun;const status=$('#ai-provider-status');if(!status)return;const prefTag=aiStatus.personalPreferencesLoaded?' · saved preferences loaded':'';if(aiStatus.llmConfigured){status.textContent=`Hybrid mode: ${aiStatus.provider} · ${aiStatus.model} + Vibe Guardrails${prefTag}`;}else{status.textContent=`Built-in Smart Engine · ${aiStatus.model||'taxonomy-v1'} ready (0 API key needed · optional LLM in .env)${prefTag}`;}}
 /**
  * Queries `/api/ai/status` to discover configured AI provider capabilities, falling back gracefully on error.
  *
@@ -497,7 +556,7 @@ function renderAuditReport(audit){
   const cleanIds=(audit.sourceTracks||[]).filter(t=>{const id=t.videoId;return !audit.nonSongs.some(x=>x.videoId===id)&&!audit.duplicates.some(x=>x.videoId===id)&&!audit.vibeClashes.some(x=>x.videoId===id)&&!audit.languageMismatches.some(x=>x.videoId===id)&&!(audit.countryMismatches||[]).some(x=>x.videoId===id);}).map(t=>t.videoId);
   const splitCards=splits.map((group,index)=>`<article class="ai-group-card"><div class="ai-group-top"><span class="ai-category">${escapeHtml(group.category||'vibe')}</span><span class="ai-confidence high">cohesive cluster</span></div><h3>${escapeHtml(group.name)}</h3><p>${escapeHtml(group.description||'')}</p><small class="ai-rationale">${escapeHtml(group.reason||'')}</small><div class="ai-group-count">${group.trackIds.length} ${group.trackIds.length===1?'track':'tracks'}</div><button class="ai-transfer-btn" data-audit-group="${index}" ${connections[destination]?'':'disabled'}>Review matches for ${target} <span>→</span></button></article>`).join('');
   const applyBtns=`<div class="apply-sort-row">${splits.length>1?`<button class="apply-sort-btn" id="apply-audit-splits">Save ${splits.length} split playlists to workspace →</button>`:''}${cleanIds.length&&sum.needsClean?`<button class="rollback-btn" id="apply-audit-clean">Keep only ${cleanIds.length} clean tracks →</button>`:''}</div>`;
-  host.innerHTML=`<div class="ai-plan-heading"><span class="${healthCls}">Health score: ${audit.healthScore}/100</span><b>Audit for "${escapeHtml(audit.sourcePlaylist||audit.title)}"</b><small>${sum.totalTracks} tracks · ${sum.cleanTracks} clean · ${sum.distinctVibeFamilies} vibe ${sum.distinctVibeFamilies===1?'family':'families'}</small><div class="audit-pill-row"><span class="audit-pill ${sum.vibeClashesCount?'warn':''}">${sum.vibeClashesCount} vibe clashes</span><span class="audit-pill ${sum.countryMismatchesCount?'warn':''}">${sum.countryMismatchesCount||0} country mismatches</span><span class="audit-pill ${sum.languageMismatchesCount?'warn':''}">${sum.languageMismatchesCount} language mismatches</span><span class="audit-pill ${sum.nonSongsCount?'warn':''}">${sum.nonSongsCount} non-songs/mixes</span><span class="audit-pill ${sum.duplicatesCount?'warn':''}">${sum.duplicatesCount} duplicates</span></div>${applyBtns}</div>${splitCards}${issueSection('Vibe / genre-family clashes',audit.vibeClashes,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.artist||'Unknown')} -> <code>${escapeHtml(x.genre)}</code> (move to <b>${escapeHtml(x.suggestedPlaylist)}</b>)</li>`)}${issueSection('Artist country mismatches',audit.countryMismatches,x=>`<li><b>${escapeHtml(x.title)}</b> — country=<code>${escapeHtml(x.actualCountry)}</code> (expected ${escapeHtml((x.expectedCountries||[]).join('/'))})</li>`)}${issueSection('Vocal language mismatches',audit.languageMismatches,x=>`<li><b>${escapeHtml(x.title)}</b> — language=<code>${escapeHtml(x.actualLanguage)}</code> (expected ${escapeHtml((x.expectedLanguages||[]).join('/'))})</li>`)}${issueSection('Non-song mixes / clips',audit.nonSongs,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.issue)}</li>`)}${issueSection('Duplicate songs',audit.duplicates,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.artist||'')} (duplicate)</li>`)}`;
+  host.innerHTML=`<div class="ai-plan-heading"><span class="${healthCls}">Health score: ${audit.healthScore}/100</span><b>Audit for "${escapeHtml(audit.sourcePlaylist||audit.title)}"</b><small>${sum.totalTracks} tracks · ${sum.cleanTracks} clean · ${sum.distinctVibeFamilies} vibe ${sum.distinctVibeFamilies===1?'family':'families'}</small>${renderAppliedPrefsNote(audit.appliedPreferences)}<div class="audit-pill-row"><span class="audit-pill ${sum.vibeClashesCount?'warn':''}">${sum.vibeClashesCount} vibe clashes</span><span class="audit-pill ${sum.countryMismatchesCount?'warn':''}">${sum.countryMismatchesCount||0} country mismatches</span><span class="audit-pill ${sum.languageMismatchesCount?'warn':''}">${sum.languageMismatchesCount} language mismatches</span><span class="audit-pill ${sum.nonSongsCount?'warn':''}">${sum.nonSongsCount} non-songs/mixes</span><span class="audit-pill ${sum.duplicatesCount?'warn':''}">${sum.duplicatesCount} duplicates</span></div>${applyBtns}</div>${splitCards}${issueSection('Vibe / genre-family clashes',audit.vibeClashes,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.artist||'Unknown')} -> <code>${escapeHtml(x.genre)}</code> (move to <b>${escapeHtml(x.suggestedPlaylist)}</b>)</li>`)}${issueSection('Artist country mismatches',audit.countryMismatches,x=>`<li><b>${escapeHtml(x.title)}</b> — country=<code>${escapeHtml(x.actualCountry)}</code> (expected ${escapeHtml((x.expectedCountries||[]).join('/'))})</li>`)}${issueSection('Vocal language mismatches',audit.languageMismatches,x=>`<li><b>${escapeHtml(x.title)}</b> — language=<code>${escapeHtml(x.actualLanguage)}</code> (expected ${escapeHtml((x.expectedLanguages||[]).join('/'))})</li>`)}${issueSection('Non-song mixes / clips',audit.nonSongs,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.issue)}</li>`)}${issueSection('Duplicate songs',audit.duplicates,x=>`<li><b>${escapeHtml(x.title)}</b> — ${escapeHtml(x.artist||'')} (duplicate)</li>`)}`;
   host.querySelectorAll('[data-audit-group]').forEach(btn=>btn.addEventListener('click',()=>{const grp=splits[Number(btn.dataset.auditGroup)];if(grp&&selectedPlaylist)openMatchReview(selectedPlaylist.id,grp.name,grp.trackIds,btn);}));
   $('#apply-audit-splits')?.addEventListener('click',()=>applySortedGroupsToWorkspace(splits,audit));
   $('#apply-audit-clean')?.addEventListener('click',async()=>{if(!(await confirmDestructive(`Save a cleaned copy with ${cleanIds.length} tracks and leave the flagged songs out of that workspace playlist?`,'Save cleaned playlist')))return;applySortedGroupsToWorkspace([{name:`${audit.sourcePlaylist||audit.title} (Clean)`,trackIds:cleanIds}],audit);});
@@ -527,7 +586,7 @@ function renderAiPlan(plan){
   const unassigned=ungrouped.length?`<details class="ai-unassigned"><summary>${ungrouped.length} track${ungrouped.length===1?'':'s'} not assigned to a suggested playlist</summary><div class="ai-track-list">${trackRows(ungrouped)}</div></details>`:'';
   const lowConfidence=(plan.tracks||[]).filter(track=>track.confidence==='low').length;
   const applyRow=groups.length?`<div class="apply-sort-row"><button class="apply-sort-btn" id="apply-sort-plan">Save ${groups.length} sorted ${groups.length===1?'playlist':'playlists'} to workspace →</button></div>`:'';
-  host.innerHTML=`<div class="ai-plan-heading"><b>${escapeHtml(plan.summary||'Playlist plan ready to review.')}</b><small>${plan.analyzed} tracks · ${lowConfidence} low-confidence tags · ${escapeHtml(plan.provider)} / ${escapeHtml(plan.model)}</small>${applyRow}</div>${cards||'<p class="ai-no-groups">No coherent multi-track clusters met the minimum size. Singletons are listed below so nothing is force-dumped.</p>'}${unassigned}${notes?`<details class="ai-review-notes"><summary>${plan.reviewNotes.length} item${plan.reviewNotes.length===1?'':'s'} quarantined / flagged for review</summary><ul>${notes}</ul></details>`:''}<div class="ai-plan-footer">Sorted playlists are validated against vibe-family, vocal-language, duplicate, and non-song rules before anything is transferred. ${connections[destination]?`Review matches or save to workspace to bulk-transfer to ${target}.`:`Save to workspace or connect ${target} to transfer.`}</div>`;
+  host.innerHTML=`<div class="ai-plan-heading"><b>${escapeHtml(plan.summary||'Playlist plan ready to review.')}</b><small>${plan.analyzed} tracks · ${lowConfidence} low-confidence tags · ${escapeHtml(plan.provider)} / ${escapeHtml(plan.model)}</small>${renderAppliedPrefsNote(plan.appliedPreferences)}${applyRow}</div>${cards||'<p class="ai-no-groups">No coherent multi-track clusters met the minimum size. Singletons are listed below so nothing is force-dumped.</p>'}${unassigned}${notes?`<details class="ai-review-notes"><summary>${plan.reviewNotes.length} item${plan.reviewNotes.length===1?'':'s'} quarantined / flagged for review</summary><ul>${notes}</ul></details>`:''}<div class="ai-plan-footer">Sorted playlists are validated against vibe-family, vocal-language, duplicate, and non-song rules before anything is transferred. ${connections[destination]?`Review matches or save to workspace to bulk-transfer to ${target}.`:`Save to workspace or connect ${target} to transfer.`}</div>`;
   host.querySelectorAll('[data-ai-group]').forEach(button=>button.addEventListener('click',()=>{const group=groups[Number(button.dataset.aiGroup)];if(group&&selectedPlaylist)openMatchReview(selectedPlaylist.id,group.name,group.trackIds,button);}));
   $('#apply-sort-plan')?.addEventListener('click',()=>applySortedGroupsToWorkspace(groups,plan));
 }
@@ -543,7 +602,7 @@ function renderAiPlan(plan){
 async function openMatchReview(playlistId,title,trackIds,button){if(!selectedPlaylist)return;button.disabled=true;const oldText=button.innerHTML;button.textContent=`Finding ${destination==='apple'?'Apple Music':'Spotify'} matches…`;try{const quotaSaver=$('#quota-saver')?.checked!==false;const smartSync=Boolean($('#smart-sync')?.checked);matchData=await api('/api/match',{method:'POST',body:JSON.stringify({playlistId,title,trackIds,destination,source:selectedPlaylist.source||'youtube',quotaSaver,smartSync})});renderMatches();dialog.showModal();if(matchData.partial){loadStatus();loadCheckpoints();showToast('Spotify quota paused mid-playlist — partial matches loaded cleanly.',6000);}}catch(error){const msg=transferErrorMessage(error);showToast(msg,isSpotifyQuotaExceeded(error)?7000:4200);if(isSpotifyQuotaExceeded(error))loadStatus();}finally{button.innerHTML=oldText;button.disabled=!connections[destination];}}
 $('#review-transfer').addEventListener('click',()=>{if(selectedPlaylist)openMatchReview(selectedPlaylist.id,selectedPlaylist.title,null,$('#review-transfer'));});
 $('#generate-suggestions').addEventListener('click',async()=>{if(!selectedPlaylist)return;aiWorking=true;updateAiState();const button=$('#generate-suggestions');const oldText=button.innerHTML;button.textContent='Sorting playlist…';const host=$('#suggestions');host.classList.remove('has-ai-plan');host.innerHTML='<div class="suggestion-empty"><span>✧</span><div><b>Analyzing tracks &amp; checking vibe coherence…</b><small>Checking genres, vocal scripts, non-songs, and duplicates.</small></div></div>';try{const plan=await api('/api/ai/suggest',{method:'POST',body:JSON.stringify({playlistId:selectedPlaylist.id,title:selectedPlaylist.title,request:$('#ai-request').value.trim(),source:selectedPlaylist.source||'youtube'})});aiPlan=plan;renderAiPlan(plan);}catch(error){host.classList.add('has-ai-plan');host.innerHTML=`<div class="ai-plan-heading"><b>Could not sort playlist</b><small>${escapeHtml(error.message)}</small></div>`;showToast(error.message);}finally{aiWorking=false;button.innerHTML=oldText;updateAiState();}});
-$('#audit-playlist')?.addEventListener('click',async()=>{if(!selectedPlaylist)return;aiWorking=true;updateAiState();const button=$('#audit-playlist');const oldText=button.textContent;button.textContent='Auditing…';const host=$('#suggestions');host.classList.remove('has-ai-plan');host.innerHTML='<div class="suggestion-empty"><span>◈</span><div><b>Auditing playlist vibes &amp; language coherence…</b><small>Detecting mixed genres, language outliers, mixes, and duplicates.</small></div></div>';try{const audit=await api('/api/sort/audit',{method:'POST',body:JSON.stringify({playlistId:selectedPlaylist.id,title:selectedPlaylist.title,source:selectedPlaylist.source||'youtube'})});renderAuditReport(audit);}catch(error){host.classList.add('has-ai-plan');host.innerHTML=`<div class="ai-plan-heading"><b>Could not audit playlist</b><small>${escapeHtml(error.message)}</small></div>`;showToast(error.message);}finally{aiWorking=false;button.textContent=oldText;updateAiState();}});
+$('#audit-playlist')?.addEventListener('click',async()=>{if(!selectedPlaylist)return;aiWorking=true;updateAiState();const button=$('#audit-playlist');const oldText=button.textContent;button.textContent='Auditing…';const host=$('#suggestions');host.classList.remove('has-ai-plan');host.innerHTML='<div class="suggestion-empty"><span>◈</span><div><b>Auditing playlist vibes &amp; language coherence…</b><small>Detecting mixed genres, language outliers, mixes, and duplicates.</small></div></div>';try{const audit=await api('/api/sort/audit',{method:'POST',body:JSON.stringify({playlistId:selectedPlaylist.id,title:selectedPlaylist.title,request:$('#ai-request').value.trim(),source:selectedPlaylist.source||'youtube'})});renderAuditReport(audit);}catch(error){host.classList.add('has-ai-plan');host.innerHTML=`<div class="ai-plan-heading"><b>Could not audit playlist</b><small>${escapeHtml(error.message)}</small></div>`;showToast(error.message);}finally{aiWorking=false;button.textContent=oldText;updateAiState();}});
 const params=new URLSearchParams(location.search);if(params.has('connected')){history.replaceState({},'',location.pathname);showToast(`${params.get('connected')==='google'?'YouTube':'Spotify'} account connected.`);}else if(params.has('auth')){history.replaceState({},'',location.pathname);showToast('Sign-in was cancelled.');}
 loadStatus();loadAiStatus();loadCheckpoints();loadTransferHistory();
 

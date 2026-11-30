@@ -389,3 +389,162 @@ test('user isolation filters transfer history and preferences by user_id', async
     await new Promise((resolve) => mockDb.close(resolve));
   }
 });
+
+test('per-user DB preferences persist via /api/preferences and tailor /api/ai/suggest + /api/sort/audit per signed-in user', async () => {
+  const prevEnv = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+    SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  };
+  const prefTable = new Map();
+  let dbDown = false;
+  const mockSupabase = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const raw = await new Promise((resolve) => {
+      let s = '';
+      req.on('data', (c) => { s += c; });
+      req.on('end', () => resolve(s));
+    });
+    const body = raw ? JSON.parse(raw) : null;
+    if (url.pathname.startsWith('/rest/v1/user_preferences')) {
+      if (dbDown) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ message: 'DB failure' }));
+      }
+      if (req.method === 'POST') {
+        prefTable.set(body.user_id, body.preferences);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end('[]');
+      }
+      const uid = url.searchParams.get('user_id')?.slice(3);
+      const val = prefTable.get(uid);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(val === undefined ? [] : [{ preferences: val }]));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end('[]');
+  });
+
+  setFetchForTests(async (url, options = {}) => {
+    const href = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    /**
+     * Builds a mock GoTrue auth HTTP response for User A vs User B sign-ins.
+     *
+     * @param {number} status - HTTP status code.
+     * @param {object} data - Response payload.
+     * @returns {{ok: boolean, status: number, text: () => Promise<string>}} Fetch stub.
+     */
+    const json = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
+    if (href.includes('grant_type=password')) {
+      const uid = body.email === 'userb@example.com' ? USER_B : USER_A;
+      const tok = body.email === 'userb@example.com' ? 'tok-user-b' : 'tok-user-a';
+      return json(200, { access_token: tok, refresh_token: `rf-${uid}`, expires_in: 3600, token_type: 'bearer', user: { id: uid, email: body.email } });
+    }
+    if (href.endsWith('/auth/v1/user')) {
+      if (options.headers?.Authorization === 'Bearer tok.user.b') return json(200, { id: USER_B, email: 'userb@example.com' });
+      return json(200, { id: USER_A, email: 'usera@example.com' });
+    }
+    return json(404, {});
+  });
+
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const mockUrl = `http://127.0.0.1:${mockSupabase.address().port}`;
+  const base = `http://127.0.0.1:${server.address().port}`;
+  process.env.SUPABASE_URL = mockUrl;
+  process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    /**
+     * Authenticates a test user via `/api/auth/exchange` (keeping `signin` rate limit independent), imports the shared sample European track list, saves DB preferences, and runs smart sort + audit.
+     *
+     * @param {string} jwtToken - 3-segment mock JWT identifying User A vs User B.
+     * @param {string} prefText - Sorting preferences to store in Postgres via `PUT /api/preferences`.
+     * @returns {Promise<{saved: string, plan: object, audit: object, jar: object}>} Session preferences, smart plan, and audit result.
+     */
+    const runUserFlow = async (jwtToken, prefText) => {
+      const jar = {};
+      const sResp = await fetch(`${base}/api/auth/session`);
+      storeCookies(jar, sResp);
+      const { csrfToken } = await sResp.json();
+      const loginResp = await fetch(`${base}/api/auth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(jar), 'X-CSRF-Token': jar.mm_csrf || csrfToken },
+        body: JSON.stringify({ accessToken: jwtToken, refreshToken: 'rf-test' }),
+      });
+      assert.equal(loginResp.status, 200);
+      storeCookies(jar, loginResp);
+
+      const csrfHdr = { 'Content-Type': 'application/json', Cookie: cookieHeader(jar), 'X-CSRF-Token': jar.mm_csrf };
+      const putResp = await fetch(`${base}/api/preferences`, {
+        method: 'PUT',
+        headers: csrfHdr,
+        body: JSON.stringify({ preferences: prefText }),
+      });
+      assert.equal(putResp.status, 200);
+
+      const getResp = await fetch(`${base}/api/preferences`, { headers: { Cookie: cookieHeader(jar) } });
+      assert.equal(getResp.status, 200);
+      const saved = (await getResp.json()).preferences;
+
+      const csv = [
+        'Title,Artist,Country,Genre,Language',
+        'La Vie En Rose,Edith Piaf,France,Chanson,French',
+        "Le temps de l'amour,Francoise Hardy,France,Chanson,French",
+        'Cheri Cheri Lady,Modern Talking,Germany,Eurodisco,English',
+        'Cause You Are Young,C.C. Catch,Germany,Eurodisco,English',
+      ].join('\n');
+      const impResp = await fetch(`${base}/api/import/files`, {
+        method: 'POST',
+        headers: csrfHdr,
+        body: JSON.stringify({ files: [{ name: 'euro.csv', content: csv }] }),
+      });
+      const pl = (await impResp.json()).playlists[0];
+
+      const sugResp = await fetch(`${base}/api/ai/suggest`, {
+        method: 'POST',
+        headers: csrfHdr,
+        body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title, mode: 'smart' }),
+      });
+      const plan = await sugResp.json();
+
+      const audResp = await fetch(`${base}/api/sort/audit`, {
+        method: 'POST',
+        headers: csrfHdr,
+        body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title }),
+      });
+      const audit = await audResp.json();
+      return { saved, plan, audit, jar };
+    };
+
+    const userA = await runUserFlow('tok.user.a', 'Do not group old European songs together; keep genres distinct.');
+    const userB = await runUserFlow('tok.user.b', 'Group all old European songs together into their own playlist.');
+
+    assert.equal(prefTable.get(USER_A), userA.saved);
+    assert.equal(prefTable.get(USER_B), userB.saved);
+    assert.equal(userA.plan.playlists.some((p) => p.name === 'Old European Classics'), false);
+    assert.ok(userB.plan.playlists.some((p) => p.name === 'Old European Classics'));
+    assert.equal(userB.audit.summary.vibeClashesCount, 0);
+
+    // Verify failing Postgres write returns HTTP 502 instead of silently reporting `{ ok: true }`.
+    dbDown = true;
+    const failPut = await fetch(`${base}/api/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userA.jar), 'X-CSRF-Token': userA.jar.mm_csrf },
+      body: JSON.stringify({ preferences: 'Will fail DB' }),
+    });
+    assert.equal(failPut.status, 502);
+  } finally {
+    setFetchForTests(null);
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => mockSupabase.close(resolve));
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

@@ -471,16 +471,132 @@ function classifyTrack(track = {}) {
 }
 
 // ─────────────────────────────────────────────
-// Playlist scope detection & vibe-clash auditor
+// Per-user sorting preferences & scope detection
 // ─────────────────────────────────────────────
+
+const EUROPEAN_COUNTRIES = new Set([
+  'France', 'Italy', 'Germany', 'Spain', 'Portugal', 'Belgium', 'Netherlands',
+  'Austria', 'Switzerland', 'Sweden', 'Norway', 'Denmark', 'Finland', 'Greece',
+  'Poland', 'Czechia', 'Czech Republic', 'Hungary', 'Romania', 'United Kingdom',
+  'UK', 'Ireland', 'Russia', 'Ukraine', 'Belarus', 'Serbia', 'Croatia', 'Bulgaria',
+  'Bosnia & Herzegovina', 'Albania', 'North Macedonia', 'Moldova', 'Lithuania',
+  'Latvia', 'Estonia', 'Slovakia', 'Slovenia', 'Iceland',
+]);
+const OLD_EUROPEAN_GENRES = new Set(['Chanson', 'Estrada', 'Eurodisco', 'Disco', 'Italo Disco']);
+const OLD_EUROPEAN_RETRO_GENRES = new Set(['Vocal Jazz', 'Classical', 'Opera', 'Folk', 'Folk Rock', 'Ballad', 'Eurodance']);
+const OLD_EUROPEAN_LANGUAGES = new Set(['French', 'Italian', 'German', 'Spanish', 'Portuguese', 'Polish', 'Greek', 'Russian', 'Ukrainian', 'Dutch', 'Swedish']);
+
+/**
+ * Checks whether a classified track belongs to classic/retro European repertoire (for opt-in Old European grouping).
+ *
+ * @param {object} track - Source track metadata.
+ * @param {object} info - Normalized classification record from `classifyTrack()`.
+ * @returns {boolean} True when genre/era and European origin/language match classic European repertoire.
+ */
+function isOldEuropeanTrack(track, info) {
+  if (!info || info.nonSongReason) return false;
+  if (OLD_EUROPEAN_GENRES.has(info.genre)) return true;
+  if (!OLD_EUROPEAN_RETRO_GENRES.has(info.genre)) return false;
+  return EUROPEAN_COUNTRIES.has(info.country) || OLD_EUROPEAN_LANGUAGES.has(info.language) || Boolean(track?.country && EUROPEAN_COUNTRIES.has(track.country));
+}
+
+/**
+ * Parses free-text DB `preferences` and per-run `userRequest` into deterministic sorting directives.
+ * Evaluates clauses in order so a per-run `userRequest` can override saved defaults cleanly without leaking across users.
+ *
+ * @param {string} [preferences=''] - Saved user preferences loaded from Postgres (`user_preferences`).
+ * @param {string} [userRequest=''] - Optional per-run instruction typed into the UI prompt box.
+ * @returns {object} Normalized directive object `{ hasSavedPreferences, oldEuropeanMode, separateLanguages, strictLanguageMatch, allowMixedVibes, groupIndiaPakistan, splitGreaterChina, appliedRules }`.
+ */
+function parseSortingPreferences(preferences = '', userRequest = '') {
+  const savedText = String(preferences || '').trim();
+  const reqText = String(userRequest || '').trim();
+  const clauses = [...savedText.split(/[\r\n.!?;]+/), ...reqText.split(/[\r\n.!?;]+/)]
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  let oldEuropeanMode = null;
+  let separateLanguages = null;
+  let strictLanguageMatch = true;
+  let allowMixedVibes = false;
+  let groupIndiaPakistan = false;
+  let splitGreaterChina = false;
+
+  const negationRe = /\b(?:do\s+not|don'?t|dont|never|avoid|without|doesn'?t|must\s+not|should\s+not|shouldn'?t|not)\b|don'?t\s+care\b/i;
+
+  for (const clause of clauses) {
+    const hasNeg = negationRe.test(clause);
+
+    if (/\b(?:(?:old|classic|vintage|retro|older|traditional)\s+european|european\s+classics?|old\s+europe)\b/i.test(clause)) {
+      if (hasNeg || /\b(?:distinct|apart)\b|\bsplit\b|\bkeep\b[^.!;\n]*\bseparate\b/i.test(clause)) {
+        // Explicit "don't care to group together" or "keep distinct" takes precedence over grouping together.
+        oldEuropeanMode = 'separate';
+      } else if (/\b(?:group|combine|merge|bundle|put|keep)\b/i.test(clause)) {
+        oldEuropeanMode = 'together';
+      }
+    }
+
+    if (/\b(?:vocal\s+)?languages?\b|\blanguage\s+mix(?:es)?\b|\bsung\s+languages?\b/i.test(clause)) {
+      if (/\b(?:do\s+not|don'?t|dont|never|ignore|skip)\b[^.!;\n]*\b(?:separate|split|check|mismatch|language)|mix\s+languages|\blanguage\s+(?:does\s+not|doesn'?t)\s+matter/i.test(clause)) {
+        separateLanguages = false;
+      } else if (/\b(?:separate|distinct|verify|group\s+by\s+language)\b/i.test(clause)) {
+        separateLanguages = true;
+      }
+    }
+
+    if (/\b(?:ignore|allow|skip)\b[^.!;\n]*\b(?:english|language\s+mismatch|wrong\s+language)\b/i.test(clause)) {
+      strictLanguageMatch = false;
+    } else if (/\bnever\s+infer\b[^.!;\n]*\blanguage\b|\bgerman\s+playlists\s+should\s+not\b/i.test(clause)) {
+      strictLanguageMatch = true;
+    }
+
+    if (/\b(?:allow\s+mixed|mix\s+vibes|ignore\s+vibe|don'?t\s+split\s+(?:by\s+)?(?:genre|vibe)|do\s+not\s+split\s+(?:by\s+)?(?:genre|vibe))\b/i.test(clause)) {
+      allowMixedVibes = true;
+    }
+
+    if (/\bindia\b[^.!;\n]*\bpakistan\b[^.!;\n]*\b(?:together|combine|same|group)\b|\bgroup\s+india\s+and\s+pakistan\b/i.test(clause)) {
+      groupIndiaPakistan = !hasNeg;
+    }
+
+    if (/\b(?:china|taiwan|hong\s+kong)\b[^.!;\n]*\b(?:separate|apart|distinct)\b/i.test(clause)) {
+      splitGreaterChina = !hasNeg;
+    } else if (/\bgroup\s+chinese(?:-language)?\s+songs\s+together\b/i.test(clause)) {
+      splitGreaterChina = false;
+    }
+  }
+
+  if (separateLanguages === false) strictLanguageMatch = false;
+
+  const appliedRules = [];
+  if (oldEuropeanMode === 'together') appliedRules.push('Group old European songs together');
+  if (oldEuropeanMode === 'separate') appliedRules.push('Keep old European styles separate');
+  if (separateLanguages === false) appliedRules.push('Skip separate vocal-language mixes');
+  if (separateLanguages === true) appliedRules.push('Keep vocal languages separate');
+  if (!strictLanguageMatch && separateLanguages !== false) appliedRules.push('Allow mixed vocal languages in country lists');
+  if (allowMixedVibes) appliedRules.push('Allow mixed vibe families');
+  if (groupIndiaPakistan) appliedRules.push('Group India & Pakistan together');
+  if (splitGreaterChina) appliedRules.push('Keep China / Taiwan / Hong Kong separate');
+
+  return {
+    hasSavedPreferences: Boolean(savedText),
+    oldEuropeanMode,
+    separateLanguages,
+    strictLanguageMatch,
+    allowMixedVibes,
+    groupIndiaPakistan,
+    splitGreaterChina,
+    appliedRules,
+  };
+}
 
 /**
  * Determines whether a playlist name expresses a Country rule (`"France"`), a Vocal Language rule (`"French Mix"`), or neither (`'none'`).
  *
  * @param {string} playlistTitle - Playlist name being audited.
+ * @param {object} [parsedPrefs={}] - Directive overrides from `parseSortingPreferences()`.
  * @returns {{mode: 'country'|'language'|'none', expectedCountries: Array<string>, expectedLanguages: Array<string>}} Expected rule scope.
  */
-function resolvePlaylistScope(playlistTitle) {
+function resolvePlaylistScope(playlistTitle, parsedPrefs = {}) {
   const cleaned = cleanAlnum(playlistTitle);
   const tokens = cleaned.split(' ').filter(Boolean);
   const filler = new Set(['playlist', 'list', 'music', 'songs', 'tracks', 'track', 'artist', 'artists', 'only']);
@@ -489,15 +605,27 @@ function resolvePlaylistScope(playlistTitle) {
   const coreCountryName = coreCountryTokens.join(' ');
   const hasExplicitLangWord = tokens.some((t) => langMod.has(t));
 
+  /**
+   * Resolves expected country set for a single token, applying user-level regional overrides (India/Pakistan, Greater China).
+   *
+   * @param {string} key - Normalized country token.
+   * @returns {Array<string>} Allowed country labels for auditing.
+   */
+  const targetsForCountry = (key) => {
+    if (parsedPrefs.groupIndiaPakistan && (key === 'india' || key === 'pakistan')) return ['India', 'Pakistan'];
+    if (parsedPrefs.splitGreaterChina && key === 'china') return ['China'];
+    return COUNTRY_HINT_TARGETS.get(key) || [];
+  };
+
   // Country names stay artist-origin scoped ONLY when explicit language modifiers ("mix", "vocals") aren't present.
   if (coreCountryTokens.length && !hasExplicitLangWord) {
     if (COUNTRY_HINT_TARGETS.has(coreCountryName)) {
-      return { mode: 'country', expectedCountries: [...COUNTRY_HINT_TARGETS.get(coreCountryName)], expectedLanguages: [] };
+      return { mode: 'country', expectedCountries: [...targetsForCountry(coreCountryName)], expectedLanguages: [] };
     }
     if (coreCountryTokens.every((t) => COUNTRY_HINT_TARGETS.has(t))) {
       const cSet = new Set();
       for (const t of coreCountryTokens) {
-        for (const c of COUNTRY_HINT_TARGETS.get(t)) cSet.add(c);
+        for (const c of targetsForCountry(t)) cSet.add(c);
       }
       return { mode: 'country', expectedCountries: [...cSet], expectedLanguages: [] };
     }
@@ -515,14 +643,36 @@ function resolvePlaylistScope(playlistTitle) {
 }
 
 /**
+ * Checks whether two sonic vibe families can coexist inside one playlist under active user preferences.
+ *
+ * @param {string} famA - First vibe family key.
+ * @param {string} famB - Second vibe family key.
+ * @param {object} [parsedPrefs={}] - Directive overrides from `parseSortingPreferences()`.
+ * @returns {boolean} True when both families belong together without flagging a vibe clash.
+ */
+function isCompatibleFamily(famA, famB, parsedPrefs = {}) {
+  if (famA === famB) return true;
+  if (famA === 'cinematic_classical' && famB === 'instrumental') return true;
+  if (parsedPrefs.oldEuropeanMode === 'together') {
+    const euroRetro = new Set(['retro_euro', 'chanson_estrada']);
+    if (euroRetro.has(famA) && euroRetro.has(famB)) return true;
+  }
+  return false;
+}
+
+/**
  * Audits an entire playlist for non-songs, duplicates, country mismatches, vocal-language mismatches, and vibe clashes.
  *
  * @param {Array<object>} [tracks=[]] - Array of normalized tracks.
  * @param {string} [playlistTitle=''] - Source playlist name used to infer regional country/language scope.
- * @param {string} [_preferences=''] - Reserved unused personal preference string.
- * @returns {object} Detailed audit report `{ healthScore, summary, vibeClashes, languageMismatches, countryMismatches, nonSongs, duplicates, recommendedSplits, tracks }`.
+ * @param {string|{preferences?: string, userRequest?: string}} [prefOrOpts=''] - Saved user preferences text or `{ preferences, userRequest }`.
+ * @returns {object} Detailed audit report `{ healthScore, summary, vibeClashes, languageMismatches, countryMismatches, nonSongs, duplicates, recommendedSplits, tracks, appliedPreferences }`.
  */
-function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
+function auditPlaylist(tracks = [], playlistTitle = '', prefOrOpts = '') {
+  const prefText = typeof prefOrOpts === 'string' ? prefOrOpts : (prefOrOpts?.preferences || '');
+  const reqText = typeof prefOrOpts === 'string' ? '' : (prefOrOpts?.userRequest || '');
+  const parsedPrefs = parseSortingPreferences(prefText, reqText);
+
   const classified = [];
   const classMap = new Map();
   const nonSongs = [];
@@ -554,7 +704,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
       langCounts.set(info.language, (langCounts.get(info.language) || 0) + 1);
     }
   }
-  const scope = resolvePlaylistScope(playlistTitle);
+  const scope = resolvePlaylistScope(playlistTitle, parsedPrefs);
   const nonInstTotal = [...langCounts.values()].reduce((a, b) => a + b, 0);
   const sortedLangs = [...langCounts.entries()].sort((a, b) => b[1] - a[1]);
   const [domLang, domLangCount] = sortedLangs[0] || ['', 0];
@@ -581,7 +731,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
         });
       }
     }
-  } else if (isLanguagePlaylist && allowedLangs.size) {
+  } else if (parsedPrefs.strictLanguageMatch && isLanguagePlaylist && allowedLangs.size) {
     for (const { track, info } of actionable) {
       if (info.language && !['Instrumental', 'Unknown'].includes(info.language) && !allowedLangs.has(info.language)) {
         languageMismatches.push({
@@ -595,46 +745,68 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
     }
   }
 
+  /** Resolves the audit vibe family, unifying classic European genres when the user opted to group old European songs together. */
+  const effectiveFamily = (track, info) =>
+    parsedPrefs.oldEuropeanMode === 'together' && isOldEuropeanTrack(track, info)
+      ? 'old_european_retro'
+      : info.vibeFamily;
+
   const familyCounts = new Map();
-  for (const { info } of actionable) {
-    if (!info.vibeFamily || info.vibeFamily === 'pop' || info.vibeFamily === 'unknown') continue;
-    familyCounts.set(info.vibeFamily, (familyCounts.get(info.vibeFamily) || 0) + 1);
+  for (const { track, info } of actionable) {
+    const fam = effectiveFamily(track, info);
+    if (!fam || fam === 'pop' || fam === 'unknown') continue;
+    familyCounts.set(fam, (familyCounts.get(fam) || 0) + 1);
   }
   const sortedFamilies = [...familyCounts.entries()].sort((a, b) => b[1] - a[1]);
   const [domFamily] = sortedFamilies[0] || ['', 0];
   const incompatibleFamilies = new Set(
     sortedFamilies
-      .filter(([fam]) => fam !== domFamily && !(domFamily === 'cinematic_classical' && fam === 'instrumental'))
+      .filter(([fam]) => !isCompatibleFamily(domFamily, fam, parsedPrefs))
       .map(([fam]) => fam)
   );
 
   const vibeClashes = [];
-  // Regional playlists (France, Korea, etc.) intentionally span multiple genres, so skip sonic vibe clash penalties on them.
-  if (!isRegional && domFamily && incompatibleFamilies.size && actionable.length >= 4) {
+  // Regional playlists (France, Korea, etc.) and users opting to mix vibes skip sonic vibe clash penalties.
+  if (!parsedPrefs.allowMixedVibes && !isRegional && domFamily && incompatibleFamilies.size && actionable.length >= 4) {
     for (const { track, info } of actionable) {
-      if (incompatibleFamilies.has(info.vibeFamily)) {
+      const fam = effectiveFamily(track, info);
+      if (incompatibleFamilies.has(fam)) {
         const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
         vibeClashes.push({
           videoId: track.videoId || track.id || '',
           title: track.title,
           artist: track.artist || '',
           genre: info.genre,
-          vibeFamily: info.vibeFamily,
+          vibeFamily: fam,
           dominantFamily: domFamily,
-          suggestedPlaylist: bucket?.name || info.genre,
-          issue: `${info.genre} (${info.vibeFamily}) clashes with dominant '${domFamily}' vibe`,
+          suggestedPlaylist: parsedPrefs.oldEuropeanMode === 'together' && isOldEuropeanTrack(track, info)
+            ? 'Old European Classics'
+            : (bucket?.name || info.genre),
+          issue: `${info.genre} (${fam}) clashes with dominant '${domFamily}' vibe`,
         });
       }
     }
   }
 
+  const dupIds = new Set(duplicates.map((d) => d.videoId));
   const bucketGroups = new Map();
   const singletons = [];
   for (const { track, info } of actionable) {
     const vid = track.videoId || track.id || '';
-    // FIXME: `duplicates.some(...)` performs an O(N) linear scan inside an O(N) loop -> O(N^2) on large playlists instead of using a prebuilt Set.
-    const isDup = duplicates.some((d) => d.videoId === vid);
-    if (isDup) continue;
+    if (dupIds.has(vid)) continue;
+    if (parsedPrefs.oldEuropeanMode === 'together' && isOldEuropeanTrack(track, info)) {
+      if (!bucketGroups.has('old_european_classics')) {
+        bucketGroups.set('old_european_classics', {
+          slug: 'old_european_classics',
+          name: 'Old European Classics',
+          category: 'era',
+          description: 'Classic European Chanson, Eurodisco, Estrada, and vintage standards grouped together per your preferences.',
+          trackIds: [],
+        });
+      }
+      bucketGroups.get('old_european_classics').trackIds.push(vid);
+      continue;
+    }
     const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
     if (bucket) {
       if (!bucketGroups.has(bucket.slug)) bucketGroups.set(bucket.slug, { ...bucket, trackIds: [] });
@@ -654,7 +826,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
           category: grp.category,
           description: grp.description,
           trackIds: grp.trackIds,
-          reason: `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated cleanly by vibe family.`,
+          reason: `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated cleanly by your sorting rules.`,
         });
       }
     }
@@ -687,6 +859,11 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
       needsClean: totalIssues > 0,
       needsSplit: recommendedSplits.length > 1,
     },
+    appliedPreferences: {
+      hasSavedPreferences: parsedPrefs.hasSavedPreferences,
+      oldEuropeanMode: parsedPrefs.oldEuropeanMode,
+      rules: parsedPrefs.appliedRules,
+    },
     vibeClashes,
     languageMismatches,
     countryMismatches,
@@ -703,17 +880,24 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
 // ─────────────────────────────────────────────
 
 /**
- * Generates coherent playlist suggestions completely offline (0 AI keys) from audit buckets and vocal-language clusters.
+ * Generates coherent playlist suggestions completely offline (0 AI keys) from audit buckets and vocal-language clusters,
+ * honoring saved user preferences from the database as well as per-run request hints.
  *
  * @param {Array<object>} [tracks=[]] - Input playlist tracks.
  * @param {string} [userRequest=''] - Optional request hint (`"language"`, `"country"`, etc.).
  * @param {string} [playlistTitle=''] - Original playlist name.
- * @returns {object} Structured sorting plan matching Hybrid AI output format (`tracks`, `playlists`, `reviewNotes`, `audit`).
+ * @param {{preferences?: string}} [options={}] - Saved per-user preferences passed from Postgres/session.
+ * @returns {object} Structured sorting plan matching Hybrid AI output format (`tracks`, `playlists`, `reviewNotes`, `audit`, `appliedPreferences`).
  */
-function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '') {
+function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '', options = {}) {
+  const savedPrefs = options?.preferences || '';
+  const parsedPrefs = parseSortingPreferences(savedPrefs, userRequest);
   const req = String(userRequest || '').toLowerCase();
-  const preferLang = /\b(?:language|country|region|separate\s+lang)\b/.test(req) || tracks.length >= 20;
-  const audit = auditPlaylist(tracks, playlistTitle);
+  const preferLang =
+    parsedPrefs.separateLanguages === false
+      ? false
+      : parsedPrefs.separateLanguages === true || /\b(?:language|country|region|separate\s+lang)\b/.test(req) || tracks.length >= 20;
+  const audit = auditPlaylist(tracks, playlistTitle, { preferences: savedPrefs, userRequest });
   const classById = new Map(audit.tracks.map((t) => [t.videoId, t]));
   const duplicateIds = new Set(audit.duplicates.map((d) => d.videoId));
   const reviewNotes = [
@@ -729,10 +913,23 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
     const vid = track.videoId || track.id || '';
     const info = classById.get(vid);
     if (!info || info.nonSongReason || duplicateIds.has(vid)) continue;
-    const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
-    if (bucket) {
-      if (!vibeBuckets.has(bucket.slug)) vibeBuckets.set(bucket.slug, { ...bucket, trackIds: [] });
-      vibeBuckets.get(bucket.slug).trackIds.push(vid);
+    if (parsedPrefs.oldEuropeanMode === 'together' && isOldEuropeanTrack(track, info)) {
+      if (!vibeBuckets.has('old_european_classics')) {
+        vibeBuckets.set('old_european_classics', {
+          slug: 'old_european_classics',
+          name: 'Old European Classics',
+          category: 'era',
+          description: 'Classic European Chanson, Eurodisco, Estrada, and vintage standards grouped together per your preferences.',
+          trackIds: [],
+        });
+      }
+      vibeBuckets.get('old_european_classics').trackIds.push(vid);
+    } else {
+      const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
+      if (bucket) {
+        if (!vibeBuckets.has(bucket.slug)) vibeBuckets.set(bucket.slug, { ...bucket, trackIds: [] });
+        vibeBuckets.get(bucket.slug).trackIds.push(vid);
+      }
     }
     if (preferLang && info.language && !['English', 'Instrumental', 'Unknown'].includes(info.language)) {
       const slug = `lang_${info.language.toLowerCase()}`;
@@ -759,7 +956,9 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
         name: grp.name,
         category: grp.category,
         description: grp.description,
-        reason: `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated by sonic vibe family.`,
+        reason: grp.slug === 'old_european_classics'
+          ? `Grouped ${grp.trackIds.length} classic European tracks together per your saved preference.`
+          : `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated by sonic vibe family.`,
         confidence: 'high',
         trackIds: grp.trackIds,
       });
@@ -781,13 +980,13 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
     }
   }
 
-  // FIXME: Caps final built-in playlist suggestions at 12 (`slice(0, 12)`), which can drop smaller clusters on very diverse 3,000-track libraries.
-  const capped = playlists.slice(0, 12);
+  const capped = playlists.slice(0, 24);
   return {
     summary: `Built-in Smart Engine analyzed ${tracks.length} tracks: ${capped.length} cohesive playlist(s), ${audit.vibeClashes.length} vibe clash(es) flagged, ${audit.nonSongs.length} non-song(s) & ${audit.duplicates.length} duplicate(s) quarantined.`,
     analyzed: tracks.length,
     batchCount: 0,
     engine: 'built-in-rules',
+    appliedPreferences: audit.appliedPreferences,
     audit,
     tracks: audit.tracks,
     playlists: capped,
@@ -796,15 +995,18 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
 }
 
 /**
- * Post-validates LLM-generated tags and playlist proposals against strict taxonomy, duplicate, non-song, and vibe-separation rules.
+ * Post-validates LLM-generated tags and playlist proposals against taxonomy, duplicate, non-song, and vibe-separation rules,
+ * respecting explicit per-user preferences so guardrails do not override deliberate user choices.
  *
  * @param {object} rawPlan - Merged LLM output from `ai-provider.js`.
  * @param {Array<object>} sourceTracks - Original playlist track list.
  * @param {string} [playlistTitle=''] - Original source playlist title.
- * @returns {object} Guardrail-verified plan with final `audit` report attached.
- * Gotchas: FIXME: Uses `enrichedTracks.find(...)` inside loops below (`O(N^2)`) instead of a `Map`, and slices `cleanPlaylists` at 12 groups.
+ * @param {{preferences?: string, userRequest?: string}} [options={}] - User preferences & prompt context.
+ * @returns {object} Guardrail-verified plan with final `audit` report and `appliedPreferences` attached.
  */
-function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
+function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '', options = {}) {
+  const prefOpts = { preferences: options?.preferences || '', userRequest: options?.userRequest || '' };
+  const parsedPrefs = parseSortingPreferences(prefOpts.preferences, prefOpts.userRequest);
   const trackById = new Map(sourceTracks.map((t) => [t.videoId || t.id || '', t]));
   const reviewNotes = [...(rawPlan.reviewNotes || [])];
   const enrichedTracks = (rawPlan.tracks || []).map((t) => {
@@ -817,25 +1019,28 @@ function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
     }
     return { ...t, genre, country };
   });
+  // Map track classifications by videoId once (`O(1)` lookup inside loops instead of `O(N)` `.find()`).
+  const enrichedById = new Map(enrichedTracks.map((x) => [x.videoId, x]));
 
-  // Enforce vibe-family separation & deduplication inside every AI-suggested playlist
+  // Enforce vibe-family separation & deduplication inside every AI-suggested playlist (while respecting user overrides)
   const cleanPlaylists = [];
   for (const pl of rawPlan.playlists || []) {
     const items = (pl.trackIds || []).map((id) => trackById.get(id)).filter(Boolean);
     const plAudit = auditPlaylist(
       items.map((item) => {
-        const tag = enrichedTracks.find((x) => x.videoId === (item.videoId || item.id));
+        const tag = enrichedById.get(item.videoId || item.id);
         return tag ? { ...item, ...tag } : item;
       }),
-      pl.name
+      pl.name,
+      prefOpts
     );
     const dupSet = new Set(plAudit.duplicates.map((d) => d.videoId));
     const nsSet = new Set(plAudit.nonSongs.map((n) => n.videoId));
     const filteredIds = (pl.trackIds || []).filter((id) => !dupSet.has(id) && !nsSet.has(id));
     if (!filteredIds.length) continue;
 
-    // If an AI proposed one catch-all playlist that mixes incompatible vibes, auto-split it along `recommendedSplits`.
-    if (plAudit.vibeClashes.length > 0 && plAudit.recommendedSplits.length > 1) {
+    // Auto-split incompatible vibe catch-alls unless the user's own preferences explicitly allowed mixed vibes.
+    if (!parsedPrefs.allowMixedVibes && plAudit.vibeClashes.length > 0 && plAudit.recommendedSplits.length > 1) {
       for (const split of plAudit.recommendedSplits) {
         cleanPlaylists.push({
           name: split.name,
@@ -853,15 +1058,17 @@ function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
 
   const mergedAudit = auditPlaylist(
     sourceTracks.map((item) => {
-      const tag = enrichedTracks.find((x) => x.videoId === (item.videoId || item.id));
+      const tag = enrichedById.get(item.videoId || item.id);
       return tag ? { ...item, ...tag } : item;
     }),
-    playlistTitle
+    playlistTitle,
+    prefOpts
   );
   return {
     ...rawPlan,
+    appliedPreferences: mergedAudit.appliedPreferences,
     tracks: enrichedTracks,
-    playlists: cleanPlaylists.slice(0, 12),
+    playlists: cleanPlaylists.slice(0, 24),
     reviewNotes,
     audit: mergedAudit,
   };
@@ -877,6 +1084,7 @@ module.exports = {
   detectScriptLanguage,
   detectNonSong,
   classifyTrack,
+  parseSortingPreferences,
   auditPlaylist,
   buildSmartPlaylistPlan,
   validateAndEnrichPlan,

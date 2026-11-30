@@ -629,12 +629,7 @@ function createAuth(options = {}) {
     };
     if (!store) return;
     if (!session.preferencesLoaded && typeof store.getPreferences === 'function') {
-      session.preferencesLoaded = true;
-      try {
-        session.user.preferences = (await store.getPreferences(session.user)) || '';
-      } catch {
-        session.user.preferences = '';
-      }
+      await syncUserPreferences(session);
     }
     if (!session.linksLoaded && typeof store.listServiceLinks === 'function') {
       session.linksLoaded = true;
@@ -924,6 +919,25 @@ function createAuth(options = {}) {
   }
 
   /**
+   * Reloads the signed-in user's personal sorting preferences from Supabase, keeping session memory synced across tabs.
+   *
+   * @param {object|null} session - Active server session.
+   * @returns {Promise<string>} Latest preference text from DB, or existing in-memory fallback on transient DB error.
+   */
+  async function syncUserPreferences(session) {
+    if (!session?.user) return '';
+    if (!store || typeof store.getPreferences !== 'function') return session.user.preferences || '';
+    try {
+      const loaded = await store.getPreferences(session.user, { throwOnError: true });
+      if (typeof loaded === 'string') session.user.preferences = loaded;
+      session.preferencesLoaded = true;
+    } catch {
+      session.preferencesLoaded = false;
+    }
+    return session.user.preferences || '';
+  }
+
+  /**
    * Handles `GET` / `PUT /api/preferences`: reads or updates a signed-in listener's personal AI sorting profile.
    *
    * @param {import('node:http').IncomingMessage} req
@@ -937,15 +951,23 @@ function createAuth(options = {}) {
     if (!session?.user) {
       return send(res, 401, { error: AUTH_REQUIRED_MESSAGE, code: 'AUTH_REQUIRED', guest: true });
     }
-    if (req.method === 'GET') return send(res, 200, { preferences: session.user.preferences || '' });
+    if (req.method === 'GET') {
+      const preferences = await syncUserPreferences(session);
+      return send(res, 200, { preferences });
+    }
     if (req.method === 'PUT') {
       if (!csrfOk(req)) return send(res, 403, { error: 'Refresh the page and try again.', code: 'CSRF' });
       const input = await readJson(req, 12_000);
       if (typeof input.preferences !== 'string') return send(res, 400, { error: 'Preferences must be text.' });
       const text = input.preferences.trim().slice(0, 8000);
+      if (store?.getStatus?.().configured && typeof store.savePreferences === 'function') {
+        const saved = await store.savePreferences(session.user, text);
+        if (!saved) {
+          return send(res, 502, { error: 'Could not save sorting preferences to the database.' });
+        }
+      }
       session.user.preferences = text;
       session.preferencesLoaded = true;
-      if (store && typeof store.savePreferences === 'function') await store.savePreferences(session.user, text);
       return send(res, 200, { ok: true, preferences: text });
     }
     return send(res, 405, { error: 'Not found' });
@@ -1118,6 +1140,7 @@ function createAuth(options = {}) {
     beforeRoute,
     accountsConfigured,
     aiPreferenceOptions,
+    syncUserPreferences,
     publicUser,
     rememberService,
     MIN_PASSWORD_LENGTH,

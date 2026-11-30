@@ -831,7 +831,65 @@ test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sor
     const expJson = await expResp.json();
     assert.ok(expJson.csv.includes('"Country","Genre","Emotion","Language"'));
     assert.ok(expJson.csv.includes('"Bossa Nova"'));
+
+    const htmlResp = await fetch(`${base}/index.html`);
+    const htmlText = await htmlResp.text();
+    assert.ok(htmlText.includes('id="saved-preferences"'));
+    assert.ok(htmlText.includes('id="save-preferences"'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('per-user sorting preferences customize Old European grouping, country scope, and stripAdditionalProperties removes Gemini rejects', () => {
+  const { parseSortingPreferences, buildSmartPlaylistPlan, auditPlaylist, validateAndEnrichPlan } = require('./smart-sorter');
+  const { stripAdditionalProperties, planSchema } = require('./ai-provider');
+
+  // Verify Gemini schema sanitization removes every `additionalProperties` key recursively without mutating original `planSchema`.
+  assert.equal(planSchema.additionalProperties, false);
+  const geminiSchema = stripAdditionalProperties(planSchema);
+  assert.equal(JSON.stringify(geminiSchema).includes('additionalProperties'), false);
+  assert.equal(planSchema.properties.tracks.items.additionalProperties, false);
+
+  const euroTracks = [
+    { videoId: 'fr1', title: 'La Vie En Rose', artist: 'Edith Piaf', country: 'France', genre: 'Chanson', language: 'French' },
+    { videoId: 'fr2', title: "Le temps de l'amour", artist: 'Francoise Hardy', country: 'France', genre: 'Chanson', language: 'French' },
+    { videoId: 'eu1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', country: 'Germany', genre: 'Eurodisco', language: 'English' },
+    { videoId: 'eu2', title: 'Cause You Are Young', artist: 'C.C. Catch', country: 'Germany', genre: 'Eurodisco', language: 'English' },
+  ];
+
+  // User A (does not care to bundle old European songs together -> keeps distinct Chanson & 80s Eurodisco clusters).
+  const prefA = 'Do not group old European songs together; keep genres distinct.\nGroup India and Pakistan together.';
+  assert.equal(parseSortingPreferences(prefA).oldEuropeanMode, 'separate');
+  const planA = buildSmartPlaylistPlan(euroTracks, '', 'Favorites', { preferences: prefA });
+  assert.equal(planA.playlists.some((p) => p.name === 'Old European Classics'), false);
+  assert.ok(planA.playlists.some((p) => p.name === 'Vocal Jazz, Crooner & Chanson'));
+  assert.ok(planA.playlists.some((p) => p.name === '80s Eurodisco & Disco'));
+
+  // Country rule override check for User A: India + Pakistan coexist without mismatch when explicitly opted in.
+  const southAsiaAudit = auditPlaylist([
+    { videoId: 'in1', title: 'Kesariya', artist: 'Arijit Singh', country: 'India', genre: 'Pop', language: 'Hindi' },
+    { videoId: 'pk1', title: 'Pasoori', artist: 'Ali Sethi', country: 'Pakistan', genre: 'Pop', language: 'Urdu' },
+  ], 'India', prefA);
+  assert.equal(southAsiaAudit.summary.countryMismatchesCount, 0);
+
+  // User B (European listener preferring old European classics grouped together -> combines Chanson + Eurodisco cleanly without clash).
+  const prefB = 'Group all old European songs together into their own playlist.';
+  assert.equal(parseSortingPreferences(prefB).oldEuropeanMode, 'together');
+  const auditB = auditPlaylist(euroTracks, 'My Mix', prefB);
+  assert.equal(auditB.summary.vibeClashesCount, 0);
+  const planB = buildSmartPlaylistPlan(euroTracks, '', 'My Mix', { preferences: prefB });
+  const euroPl = planB.playlists.find((p) => p.name === 'Old European Classics');
+  assert.ok(euroPl);
+  assert.equal(euroPl.trackIds.length, 4);
+
+  // Hybrid LLM post-validation must honor User B's preference rather than forcibly splitting Old European Classics back apart.
+  const validatedB = validateAndEnrichPlan({
+    summary: 'Grouped old European songs together',
+    tracks: euroTracks.map((t) => ({ ...t, emotion: 'Nostalgic', confidence: 'high', reason: 'test' })),
+    playlists: [{ name: 'Old European Classics', category: 'era', description: 'Retro Europe', reason: 'Saved preference', confidence: 'high', trackIds: ['fr1', 'fr2', 'eu1', 'eu2'] }],
+    reviewNotes: [],
+  }, euroTracks, 'My Mix', { preferences: prefB });
+  assert.equal(validatedB.playlists.length, 1);
+  assert.equal(validatedB.playlists[0].name, 'Old European Classics');
 });
