@@ -40,8 +40,14 @@ create index if not exists idx_transfer_history_session
 create table if not exists public.spotify_quota_states (
   client_id text primary key,
   quota_reset_at bigint not null default 0,
+  calls_used integer not null default 0,
+  learned_budget integer,
   updated_at timestamptz not null default now()
 );
+
+-- Safe to re-run on a database created before these columns existed.
+alter table public.spotify_quota_states add column if not exists calls_used integer not null default 0;
+alter table public.spotify_quota_states add column if not exists learned_budget integer;
 
 create table if not exists public.migration_checkpoints (
   checkpoint_key text primary key,
@@ -53,8 +59,13 @@ create table if not exists public.migration_checkpoints (
   matched_tracks jsonb not null default '[]'::jsonb,
   total_tracks integer not null default 0,
   stopped_at integer not null default 0,
+  status text,
+  paused_until bigint,
   updated_at timestamptz not null default now()
 );
+
+alter table public.migration_checkpoints add column if not exists status text;
+alter table public.migration_checkpoints add column if not exists paused_until bigint;
 
 create index if not exists idx_migration_checkpoints_session
   on public.migration_checkpoints (session_id, updated_at desc);

@@ -9,7 +9,7 @@ If you are studying how this app works end-to-end (written step-by-step in handb
 | Guide | What you will learn |
 | :--- | :--- |
 | [01 · Architecture & Request Lifecycle](docs/01-architecture.md) | How the browser UI, zero-dependency Node server, OAuth PKCE, RAM sessions, and database boundary fit together |
-| [02 · Track Matching, ISRC & Quota Defense](docs/02-matching-and-quota.md) | Cleaning noisy titles, ISRC + duration scoring, Deezer pre-tagging, 0-call URI pass-through, per-Client-ID pacing queues, and BYO Client ID |
+| [02 · Track Matching, ISRC & Quota Defense](docs/02-matching-and-quota.md) | One Spotify query per song, Deezer and MusicBrainz ISRCs, the 30-second limiter, quota pause/resume, and why extra client ids were left out |
 | [03 · Database Setup (Supabase Postgres)](docs/03-database.md) | Creating the Supabase project, running [supabase/schema.sql](supabase/schema.sql), RLS setup, `sb_secret_` vs legacy JWT headers, and PostgREST helpers |
 | [04 · Imports, Smart Sync, Rollback & Deployment](docs/04-import-sync-rollback.md) | Multi-format CSV/JSON parsers, Smart Sync deduplication, one-click Undo rollback, partial checkpoints, and `Dockerfile` deployment |
 | [05 · Smart Sorting & Vibe-Clash Auditing](docs/05-smart-sorting-and-vibe-audit.md) | Universal genre taxonomy, script detection, non-song/duplicate quarantine, vibe-family separation, and zero-key + hybrid playlist splitting |
@@ -74,12 +74,12 @@ Spotify Development Mode currently requires the app owner to have Premium, limit
 
 If you want to publish `migrate` for other people to use without hitting a shared 5-user limit or exhausting one quota bucket:
 
-1. **Per-user Bring-Your-Own Spotify Client ID (PKCE)**: Expand **Use your own Spotify Client ID** inside the Spotify card to paste a user's own Dashboard Client ID (no client secret needed because this app uses PKCE). Each Client ID gets its own allowlist and independent quota ledger on the server (`spotifyQuotaByClient`).
+1. **One Development Mode client id.** Do not add a second owner client id to dodge quota. Since July 2026 Spotify counts that quota per developer account, and the Developer Terms allow one Security Code per app. Someone running their own copy can still paste **Use your own Spotify Client ID** (PKCE, no client secret).
 2. **Quota minimization**:
-   - **Direct URI pass-through**: Tracks that already carry a `spotify:track:...` URI or `open.spotify.com/track/...` URL (`FROM: Spotify` or Spotify CSV exports) skip `/v1/search` cleanly (`0` API calls).
-   - **Zero-Spotify ISRC pre-enrichment (`✧ Pre-tag ISRCs` / Quota-saver)**: Uses public catalog metadata (Deezer `/search`) to resolve ISRCs and durations before hitting Spotify, reducing Spotify lookups to a single exact `isrc:` call (or 1 text call max with **Quota-saver** checked) and persisting results in `spotify-search-cache.json`.
-   - **Partial-playlist resume**: If `429 QUOTA_EXCEEDED` triggers mid-playlist, matches completed so far are returned instead of lost, and cached tracks are reused on resume.
-3. **Distribution choices**: Publish as a local self-hostable CLI/desktop package (`node server.js` / Docker) where each user connects their own app, or apply for Spotify **Extended Quota Mode** once eligible (Spotify currently requires a registered business, security review, and at least 250,000 monthly active users).
+   - **Direct URI pass-through**: Tracks that already carry a `spotify:track:...` URI or `open.spotify.com/track/...` URL skip `/v1/search` (`0` calls).
+   - **One search per recording**: Deezer, then MusicBrainz, fills in an ISRC when it is missing. Spotify then gets a single `isrc:` or `track:"…" artist:"…"` query. The same recording is not searched again inside the library, and an empty query is not retried for 24 hours. Results live in memory, `spotify-search-cache.json`, and Supabase.
+   - **Pace and pause**: At most 12 Spotify calls per rolling 30 seconds. Playlist writes go out in batches of 100, when a playlist is fully matched, or when the job pauses. A short 429 waits. A long `QUOTA_EXCEEDED` pauses until the deadline Spotify sent. The planning budget also refills on its own after `SPOTIFY_BUDGET_WINDOW_HOURS` (default 24). A paused job reattaches when the same Spotify user signs in again. `GET /api/migrations/:id` reports resolved, pending, paused-until, and the estimate.
+3. **Extended Quota Mode** is the supported way to raise the ceiling: a registered organization, a launched service, at least 250,000 monthly active users, and a request from a company email. Until that exists, keep the app local (`node server.js` or Docker) so each person uses their own Development Mode app.
 
 ### Supabase Postgres database (optional, recommended for publishing)
 

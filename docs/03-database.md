@@ -61,6 +61,8 @@ create index if not exists idx_transfer_history_session
 create table if not exists public.spotify_quota_states (
   client_id text primary key,
   quota_reset_at bigint not null default 0,
+  calls_used integer not null default 0,
+  learned_budget integer,
   updated_at timestamptz not null default now()
 );
 
@@ -74,6 +76,8 @@ create table if not exists public.migration_checkpoints (
   matched_tracks jsonb not null default '[]'::jsonb,
   total_tracks integer not null default 0,
   stopped_at integer not null default 0,
+  status text,
+  paused_until bigint,
   updated_at timestamptz not null default now()
 );
 
@@ -135,8 +139,8 @@ Without installing `@supabase/supabase-js`, [supabase-store.js](../supabase-stor
 | `warmCache(map)` | `GET /track_match_cache?order=updated_at.desc&limit=800` | Preloads recent tracks into RAM on server boot |
 | `getCachedEntry` / `upsertCacheEntry` | Read-through & `on_conflict=cache_key` upsert | Shares Deezer ISRC and Spotify matches globally across users |
 | `recordTransfer` / `listTransfers` / `markRolledBack` | Session transfer & Undo audit log | Keeps rollback (`Undo`) buttons working even after server restarts |
-| `loadQuotaStates` / `saveQuotaReset` | Persist `QUOTA_EXCEEDED` deadlines per `client_id` | Prevents server restarts from hammering Spotify during cooldown |
-| `saveCheckpoint` / `listCheckpoints` / `deleteCheckpoint` | Save/resume interrupted matches (`429` mid-playlist) | Lets users review already-matched songs without re-searching |
+| `loadQuotaStates` / `saveQuotaReset` | Persist `QUOTA_EXCEEDED` deadlines, `calls_used`, and `learned_budget` | A restart during a cooldown does not hammer Spotify, and the planning budget survives |
+| `saveCheckpoint` / `listCheckpoints` / `deleteCheckpoint` | Save/resume interrupted matches (`429` or a budget chunk) | Already-matched songs are not searched again. Re-run [schema.sql](../supabase/schema.sql) so `calls_used`, `learned_budget`, `status`, and `paused_until` exist; older databases still accept the original columns |
 
 Every helper uses a `6000ms` timeout and catches network errors cleanly — if Postgres is unreachable or `.env` keys are blank, `migrate` drops back to RAM + `spotify-search-cache.json` without crashing.
 

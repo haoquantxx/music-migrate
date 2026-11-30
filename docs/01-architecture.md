@@ -37,7 +37,8 @@ Each file has a single responsibility so students can read one module at a time:
 | :--- | :--- | :--- |
 | [index.html](../index.html) & [styles.css](../styles.css) | Single-page workspace UI, source/destination selectors, review modal | Browser |
 | [app.js](../app.js) | UI state, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
-| [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, rate-limit queue, transfer engine | Node server |
+| [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, migration jobs, transfer engine | Node server |
+| [spotify-quota.js](../spotify-quota.js) | Rolling-window Spotify limiter, one-query matching, pause/resume, call budget | Node server |
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
 | [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |
 | [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with graceful local fallback | Node server |
@@ -62,7 +63,7 @@ Notice the deliberate security boundary between **RAM** and **Database**:
 Verify every JavaScript module compiles cleanly and the HTTP server responds:
 
 ```bash
-for f in catalog-utils.js supabase-store.js server.js app.js ai-provider.js server.test.js; do
+for f in catalog-utils.js supabase-store.js spotify-quota.js server.js app.js ai-provider.js server.test.js spotify-quota.test.js; do
   node --check "$f" || exit 1
 done
 
