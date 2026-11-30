@@ -6,3 +6,6 @@ oauth-client*.json
 .DS_Store
 node_modules/
 spotify-search-cache.json
+
+# local data (takeout, playlists, reports)
+data/

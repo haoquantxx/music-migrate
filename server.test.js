@@ -942,3 +942,583 @@ test('createSupabaseStore supports per-user RLS operations with anonKey + user J
     await new Promise((resolve) => rlsServer.close(resolve));
   }
 });
+
+test('validateAndEnrichPlan merges duplicate auto-splits, preserves regional/language lists, and supports >24 playlists', () => {
+  const { validateAndEnrichPlan, buildSmartPlaylistPlan } = require('./smart-sorter');
+
+  // 1. Two mixed catch-all playlists sharing Electropop & Folk Rock splits must merge instead of creating duplicate playlist titles,
+  // while regional ('European Club & Dance') and language ('Russian Pop & Estrada') playlists stay intact despite multi-genre tracks.
+  const sampleTracks = [
+    { videoId: 'ep1', title: 'Bad Romance', artist: 'Lady Gaga', genre: 'Electropop', language: 'English', country: 'United States' },
+    { videoId: 'ep2', title: 'Shallow', artist: 'Lady Gaga', genre: 'Pop', language: 'English', country: 'United States' },
+    { videoId: 'fr1', title: 'Blowin in the Wind', artist: 'Bob Dylan', genre: 'Folk Rock', language: 'English', country: 'United States' },
+    { videoId: 'fr2', title: 'Suzanne', artist: 'Leonard Cohen', genre: 'Folk Rock', language: 'English', country: 'Canada' },
+    { videoId: 'hd1', title: 'Year of Summer', artist: 'Wildstylez', genre: 'Hardstyle', language: 'English', country: 'Netherlands' },
+    { videoId: 'hd2', title: 'Ran-D Zombie', artist: 'Ran-D', genre: 'Hardstyle', language: 'English', country: 'Netherlands' },
+    { videoId: 'eu_edm', title: 'Blue', artist: 'Eiffel 65', genre: 'Eurodance', language: 'English', country: 'Italy' },
+    { videoId: 'eu_hard', title: 'Katyusha', artist: 'Paradoqz', genre: 'Hardstyle', language: 'Russian', country: 'Russia' },
+    { videoId: 'ru_pop', title: 'Malinovaya Lada', artist: 'Gayazovs', genre: 'Pop', language: 'Russian', country: 'Russia' },
+    { videoId: 'ru_punk', title: 'Sudno', artist: 'Molchat Doma', genre: 'Post-Punk', language: 'Russian', country: 'Belarus' },
+    { videoId: 'tr1', title: 'Stole the Show', artist: 'Kygo', genre: 'Tropical House', language: 'English', country: 'Norway' },
+    { videoId: 'tr2', title: 'Firestone', artist: 'Kygo', genre: 'Tropical House', language: 'English', country: 'Norway' },
+  ];
+
+  const validated = validateAndEnrichPlan({
+    summary: 'test',
+    tracks: sampleTracks.map((t) => ({ ...t, emotion: 'Energetic', confidence: 'high', reason: 'test' })),
+    playlists: [
+      {
+        name: 'Global Mix 1',
+        category: 'genre',
+        description: 'Mix 1',
+        reason: 'Batch 1',
+        confidence: 'medium',
+        trackIds: ['ep1', 'ep2', 'fr1', 'fr2', 'tr1'],
+      },
+      {
+        name: 'Global Mix 2',
+        category: 'genre',
+        description: 'Mix 2',
+        reason: 'Batch 2',
+        confidence: 'medium',
+        trackIds: ['hd1', 'hd2', 'ep1', 'fr1', 'tr2'],
+      },
+      {
+        name: 'European Club & Dance',
+        category: 'country',
+        description: 'Europe club',
+        reason: 'Regional',
+        confidence: 'high',
+        trackIds: ['eu_edm', 'eu_hard'],
+      },
+      {
+        name: 'Russian Pop & Estrada',
+        category: 'language',
+        description: 'Russian vocals',
+        reason: 'Language',
+        confidence: 'high',
+        trackIds: ['ru_pop', 'ru_punk'],
+      },
+    ],
+    reviewNotes: [],
+  }, sampleTracks, 'Liked Music');
+
+  const names = validated.playlists.map((p) => p.name);
+  assert.equal(new Set(names).size, names.length, 'auto-splits across batches must merge without duplicate names');
+  assert.ok(names.includes('European Club & Dance'), 'regional playlist must not be shattered by vibe splits');
+  assert.ok(names.includes('Russian Pop & Estrada'), 'language playlist must not be shattered by vibe splits');
+  assert.ok(names.includes('Tropical House'), 'cross-batch 1-track remainders should reunite into Tropical House');
+  assert.equal(validated.playlists.find((p) => p.name === 'Tropical House').trackIds.length, 2);
+
+  // 2. Cap must allow >24 playlists and prioritize large language clusters over small genre micro-buckets.
+  const manyTracks = [];
+  const raw30Playlists = [];
+  for (let i = 0; i < 30; i += 1) {
+    const ids = [`t_${i}_a`, `t_${i}_b`, `t_${i}_c`];
+    for (const id of ids) {
+      manyTracks.push({ videoId: id, title: `Song ${id}`, artist: `Artist ${i}`, genre: 'Pop', language: 'English', country: 'United States' });
+    }
+    raw30Playlists.push({ name: `Cluster ${i}`, category: 'custom', description: 'Cluster', reason: 'Test', confidence: 'high', trackIds: ids });
+  }
+  const over24Validated = validateAndEnrichPlan({
+    summary: '30 clusters',
+    tracks: manyTracks.map((t) => ({ ...t, emotion: 'Chill', confidence: 'high', reason: 'test' })),
+    playlists: raw30Playlists,
+    reviewNotes: [],
+  }, manyTracks, 'Huge Library');
+  assert.equal(over24Validated.playlists.length, 30, 'validateAndEnrichPlan must support >24 playlists');
+
+  // Verify buildSmartPlaylistPlan keeps big Russian Mix alongside >24 playlists without truncating at 24.
+  const smartTracks = [];
+  for (let i = 0; i < 10; i += 1) {
+    smartTracks.push({ videoId: `ru_${i}`, title: `Песня ${i}`, artist: `Артист ${i}`, genre: 'Unknown', language: 'Russian' });
+  }
+  for (const genre of ['Techno', 'Big Room', 'Hardstyle', 'Electropop', 'Phonk', 'Folk Rock', 'Reggae', 'Electro-Swing']) {
+    for (let j = 0; j < 3; j += 1) {
+      smartTracks.push({ videoId: `${genre}_${j}`, title: `${genre} ${j}`, artist: 'Artist', genre, language: 'English' });
+    }
+  }
+  const smartPlan = buildSmartPlaylistPlan(smartTracks, 'Keep vocal languages separate', 'Liked');
+  assert.equal(smartPlan.playlists[0].name, 'Russian Mix');
+});
+
+test('language checks do not assume missing lyrics means Instrumental and flag missing language/country for double-check', () => {
+  const { classifyTrack, validateAndEnrichPlan } = require('./smart-sorter');
+  const fs = require('node:fs');
+
+  // Song titled "Original Soundtrack" with clear English words stays English, NOT overwritten as Instrumental.
+  const vocalOst = classifyTrack({ videoId: 'ost1', title: 'My Love From The Soundtrack', artist: 'Artist' });
+  assert.equal(vocalOst.language, 'English');
+
+  // Explicit instrumental title cues still resolve to Instrumental.
+  const explicitPiano = classifyTrack({ videoId: 'pf1', title: 'Solstice (Piano Cover)', artist: 'Pianist' });
+  assert.equal(explicitPiano.language, 'Instrumental');
+
+  // AI prompt explicitly tells the model not to treat missing lyrics as Instrumental or drop singer country.
+  const aiProviderSrc = fs.readFileSync(`${__dirname}/ai-provider.js`, 'utf8');
+  assert.ok(aiProviderSrc.includes('NEVER assume a track is `Instrumental` or `Unknown` just because lyrics are absent'));
+  assert.ok(aiProviderSrc.includes('primary singer or artist'));
+
+  // Tracks marked Instrumental without explicit title cues or missing country/language get reviewNotes double-check warnings.
+  const srcTracks = [
+    { videoId: 't_inst', title: 'Midnight Signal', artist: 'Producer X' },
+    { videoId: 't_ok', title: 'Berlin Nocturne (Instrumental)', artist: 'Pianist Y' },
+  ];
+  const checked = validateAndEnrichPlan({
+    summary: 'check',
+    tracks: [
+      { videoId: 't_inst', genre: 'Techno', emotion: 'Dark', language: 'Instrumental', country: 'Unknown', confidence: 'medium', reason: 'test' },
+      { videoId: 't_ok', genre: 'Classical', emotion: 'Chill', language: 'Instrumental', country: 'Germany', confidence: 'high', reason: 'test' },
+    ],
+    playlists: [
+      { name: 'Electronic', category: 'genre', description: 'Electronic', reason: 'test', confidence: 'medium', trackIds: ['t_inst', 't_ok'] },
+    ],
+    reviewNotes: [],
+  }, srcTracks, 'Test');
+
+  const instNote = checked.reviewNotes.find((r) => r.videoId === 't_inst');
+  assert.ok(instNote, 'tracks marked Instrumental without explicit cue or missing country must trigger double-check reviewNote');
+  assert.ok(instNote.reason.includes('double-check if vocals are sung'));
+  assert.ok(instNote.reason.includes('singer country/region missing'));
+  assert.equal(checked.reviewNotes.some((r) => r.videoId === 't_ok'), false);
+});
+
+test('buildPlaylistPlan runs 4-layer Unknown resolution cascade (rules -> artist propagation -> catalog/wiki -> second-pass AI)', async () => {
+  const { buildPlaylistPlan, setFetchForTests } = require('./ai-provider');
+  const prev = {
+    AI_PROVIDER: process.env.AI_PROVIDER,
+    AI_MODEL: process.env.AI_MODEL,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  };
+  process.env.AI_PROVIDER = 'gemini';
+  process.env.AI_MODEL = 'gemini-test-model';
+  process.env.GEMINI_API_KEY = 'fake-gemini-key';
+
+  let geminiCalls = 0;
+  let secondPassSawBio = false;
+  setFetchForTests(async (url, opts) => {
+    const u = String(url);
+    if (u.includes('generativelanguage.googleapis.com')) {
+      geminiCalls += 1;
+      const body = JSON.parse(opts.body);
+      const userPrompt = body.contents[0].parts[0].text;
+      if (geminiCalls === 1) {
+        // Pass 1 deliberately leaves Unknown fields on v1, v3, v4
+        return new Response(JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary: 'pass1',
+                  tracks: [
+                    { videoId: 'v1', genre: 'Unknown', emotion: 'Melancholic', language: 'Unknown', country: 'Russia', confidence: 'low', reason: 'pass1' },
+                    { videoId: 'v2', genre: 'Techno', emotion: 'Aggressive', language: 'German', country: 'Germany', confidence: 'high', reason: 'pass1' },
+                    { videoId: 'v3', genre: 'Unknown', emotion: 'Aggressive', language: 'Unknown', country: 'Unknown', confidence: 'low', reason: 'pass1' },
+                    { videoId: 'v4', genre: 'Unknown', emotion: 'Unknown', language: 'Unknown', country: 'Unknown', confidence: 'low', reason: 'pass1' },
+                  ],
+                  playlists: [
+                    { name: 'Techno & Acid', category: 'genre', description: 'Techno', reason: 'test', confidence: 'high', trackIds: ['v2', 'v3'] },
+                  ],
+                  reviewNotes: [],
+                }),
+              }],
+            },
+          }],
+        }), { status: 200 });
+      }
+      secondPassSawBio = userPrompt.includes('German electronic duo') && userPrompt.includes('Electropop');
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                tracks: [
+                  { videoId: 'v4', genre: 'Electropop', emotion: 'Energetic', language: 'German', country: 'Germany', confidence: 'medium', reason: 'Resolved from artist bio & iTunes genre' },
+                ],
+              }),
+            }],
+          },
+        }],
+      }), { status: 200 });
+    }
+    if (u.startsWith('https://itunes.apple.com/search')) {
+      return new Response(JSON.stringify({
+        results: [{ trackName: 'Viertakt', artistName: 'Duo Obscur', primaryGenreName: 'Electropop', trackTimeMillis: 190000 }],
+      }), { status: 200 });
+    }
+    if (u.startsWith('https://en.wikipedia.org/api/rest_v1/page/summary/')) {
+      return new Response(JSON.stringify({
+        title: 'Duo Obscur',
+        extract: 'Duo Obscur are a German electronic duo based in Munich, active since 2022.',
+      }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  });
+
+  try {
+    const sample = [
+      { videoId: 'v1', title: 'Песня в стиле Techno', artist: 'Artist One', duration: '3:10' },
+      { videoId: 'v2', title: 'Die Liebe', artist: 'Brutalismus 3000', duration: '3:45' },
+      { videoId: 'v3', title: '2kmh', artist: 'Brutalismus 3000', duration: '3:20' },
+      { videoId: 'v4', title: 'Viertakt', artist: 'Duo Obscur', duration: '3:10' },
+    ];
+    const result = await buildPlaylistPlan(sample, '', 'Liked', { mode: 'ai', preferences: '' });
+    assert.equal(geminiCalls, 2, 'must fire Pass 1 plus focused Pass 2 only for leftover v4');
+    assert.equal(secondPassSawBio, true, 'Layer 4 must receive Layer 3 iTunes genre + Wikipedia artist bio clues');
+    assert.equal(result.unknownResolution.initialUnknownTracks, 3);
+    assert.equal(result.unknownResolution.remainingUnknownTracks, 0);
+
+    const t1 = result.tracks.find((t) => t.videoId === 'v1');
+    assert.equal(t1.language, 'Russian', 'Layer 1 script backfill resolves Cyrillic Unknown');
+    assert.equal(t1.genre, 'Techno', 'Layer 1 keyword backfill resolves Techno Unknown');
+
+    const t3 = result.tracks.find((t) => t.videoId === 'v3');
+    assert.equal(t3.country, 'Germany', 'Layer 2 artist propagation resolves Brutalismus 3000 country');
+    assert.equal(t3.language, 'German', 'Layer 2 artist propagation resolves unanimous vocal language');
+    assert.equal(t3.genre, 'Techno', 'Layer 2 artist propagation resolves unanimous genre');
+
+    const t4 = result.tracks.find((t) => t.videoId === 'v4');
+    assert.equal(t4.genre, 'Electropop');
+    assert.equal(t4.country, 'Germany');
+    assert.equal(t4.language, 'German');
+    assert.equal(t4.emotion, 'Energetic');
+  } finally {
+    setFetchForTests(null);
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('Gemini 503 high-demand falls back to sibling Flash-Lite model cleanly', async () => {
+  const { buildPlaylistPlan, setFetchForTests } = require('./ai-provider');
+  const prev = {
+    AI_PROVIDER: process.env.AI_PROVIDER,
+    AI_MODEL: process.env.AI_MODEL,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  };
+  process.env.AI_PROVIDER = 'gemini';
+  process.env.AI_MODEL = 'gemini-3.5-flash-lite';
+  process.env.GEMINI_API_KEY = 'fake-gemini-key';
+
+  const hitModels = [];
+  setFetchForTests(async (url) => {
+    const u = String(url);
+    hitModels.push(u);
+    if (u.includes('gemini-3.5-flash-lite')) {
+      return new Response(JSON.stringify({ error: { code: 503, message: 'High demand' } }), { status: 503, headers: { 'retry-after': '0' } });
+    }
+    if (u.includes('gemini-3.1-flash-lite')) {
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                summary: 'fallback ok',
+                tracks: [
+                  { videoId: 's1', genre: 'Techno', emotion: 'Energetic', language: 'German', country: 'Germany', confidence: 'high', reason: 'ok' },
+                ],
+                playlists: [
+                  { name: 'Techno & Acid', category: 'genre', description: 'Techno', reason: 'ok', confidence: 'high', trackIds: ['s1'] },
+                ],
+                reviewNotes: [],
+              }),
+            }],
+          },
+        }],
+      }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  });
+
+  try {
+    const res = await buildPlaylistPlan([{ videoId: 's1', title: 'Berlin Beat', artist: 'Artist', duration: '3:00' }], '', 'Liked', { mode: 'ai', catalogLookup: false });
+    assert.ok(hitModels.some((m) => m.includes('gemini-3.1-flash-lite')), 'must fall back to sibling Gemini model after 503 retries');
+    assert.equal(res.tracks[0].country, 'Germany');
+  } finally {
+    setFetchForTests(null);
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('buildPlaylistPlan runs Two-Pass Architecture: track-only batches without playlists + cross-batch deterministic grouping', async () => {
+  const { buildPlaylistPlan, classifyBatchSchema, setFetchForTests } = require('./ai-provider');
+  assert.equal(classifyBatchSchema.additionalProperties, false);
+  assert.equal(Boolean(classifyBatchSchema.properties.playlists), false);
+  assert.deepEqual(classifyBatchSchema.required, ['summary', 'tracks', 'reviewNotes']);
+
+  const saved = {
+    AI_PROVIDER: process.env.AI_PROVIDER,
+    AI_MODEL: process.env.AI_MODEL,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  };
+  process.env.AI_PROVIDER = 'gemini';
+  process.env.AI_MODEL = 'gemini-3.5-flash-lite';
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+
+  // Build 45 tracks across 2 batches (40 + 5) so tracks of the same style sit on opposite sides of the batch boundary.
+  const tracks = [];
+  for (let i = 1; i <= 45; i++) {
+    tracks.push({
+      videoId: `two_pass_${i}`,
+      title: `Track ${i}`,
+      artist: i <= 20 ? `Russian Artist ${i}` : i <= 30 ? `Chinese Singer ${i}` : i <= 36 ? `MC Phonk ${i}` : `DJ Pulse ${i}`,
+      duration: '3:00',
+    });
+  }
+
+  const capturedRequests = [];
+  setFetchForTests(async (url, init) => {
+    const body = JSON.parse(init.body);
+    capturedRequests.push({ url: String(url), body });
+    const promptText = body.contents[0].parts[0].text;
+    const match = promptText.match(/\[\{[\s\S]*\}\]/);
+    const batch = JSON.parse(match[0]);
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary: 'Classified track metadata batch.',
+                  tracks: batch.map((t) => {
+                    const num = Number(t.videoId.replace('two_pass_', ''));
+                    if (num <= 20) return { videoId: t.videoId, genre: 'Russian Rock', emotion: 'Dark / Melancholic', language: 'Russian', country: 'Russia', confidence: 'high', reason: 'Russian rock band.' };
+                    if (num <= 30) return { videoId: t.videoId, genre: 'Mandopop', emotion: 'Chill', language: 'Chinese', country: 'China', confidence: 'high', reason: 'Mandopop vocalist.' };
+                    if (num === 31 || num === 41) return { videoId: t.videoId, genre: 'Brazilian Phunk', emotion: 'Hype / Energetic', language: 'Portuguese', country: 'Brazil', confidence: 'high', reason: 'Phonk bass.' };
+                    if (num <= 36 || num === 42) return { videoId: t.videoId, genre: 'Drift Phonk', emotion: 'Hype / Energetic', language: 'Instrumental', country: 'United States', confidence: 'high', reason: 'Phonk cowbell.' };
+                    if (num <= 39 || num === 43) return { videoId: t.videoId, genre: 'Festival', emotion: 'Euphoric / Uplifting', language: 'English', country: 'Netherlands', confidence: 'medium', reason: 'Festival anthem.' };
+                    return { videoId: t.videoId, genre: 'Hip Hop', emotion: 'Aggressive / Intense', language: 'English', country: 'United States', confidence: 'high', reason: 'Rap verses.' };
+                  }),
+                  reviewNotes: [],
+                }),
+              }],
+            },
+          }],
+        });
+      },
+    };
+  });
+
+  try {
+    const plan = await buildPlaylistPlan(
+      tracks,
+      'Keep phonk unified without Brazilian Phonk splits, keep Chinese by language, keep Russian together.',
+      'Master Collection',
+      { preferences: '', catalogLookup: false, secondPassResolve: false }
+    );
+
+    assert.equal(capturedRequests.length, 2);
+    for (const req of capturedRequests) {
+      // Every Pass-1 request uses classifyBatchSchema (no `playlists` field in JSON Schema) and never injects prior batch playlists.
+      assert.equal(Boolean(req.body.generationConfig.responseSchema.properties.playlists), false);
+      assert.equal(req.body.contents[0].parts[0].text.includes('Playlist groups already suggested in earlier batches'), false);
+    }
+
+    assert.equal(plan.tracks.length, 45);
+    assert.ok(plan.playlists.length > 0);
+
+    // Cross-batch Phonk tracks (31, 41 = Brazilian Phunk; 32..36, 42 = Drift Phonk) unify into one Phonk bucket without sub-splits.
+    const phonkPlaylists = plan.playlists.filter((p) => /phonk/i.test(p.name));
+    assert.equal(phonkPlaylists.length, 1);
+    assert.equal(phonkPlaylists[0].name, 'Phonk');
+    assert.ok(!plan.playlists.some((p) => /brazilian phonk|drift phonk/i.test(p.name)));
+    for (const id of ['two_pass_31', 'two_pass_32', 'two_pass_41', 'two_pass_42']) {
+      assert.ok(phonkPlaylists[0].trackIds.includes(id), `${id} should sweep across batches into unified Phonk`);
+    }
+
+    // Batch 1 ("Festival": 37..39) + Batch 2 ("Festival": 43) and Batch 1 ("Hip Hop": 40) + Batch 2 ("Hip Hop": 44..45) sweep together.
+    const coveredIds = new Set(plan.playlists.flatMap((p) => p.trackIds));
+    assert.ok(coveredIds.has('two_pass_43'), 'cross-batch track 43 should be swept into a deterministic playlist');
+    assert.ok(coveredIds.has('two_pass_44') && coveredIds.has('two_pass_45'), 'cross-batch Hip-Hop tracks 44-45 should not be orphaned');
+    assert.ok(coveredIds.size >= 40, `Expected high cross-batch coverage, got ${coveredIds.size}/45`);
+  } finally {
+    setFetchForTests(null);
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('buildDeterministicPlaylistPlan applies Playlist DNA routing, Balance Pass rollup, and Emotion tie-breaker sorting', () => {
+  const { buildDeterministicPlaylistPlan } = require('./smart-sorter');
+  const classified = [];
+  const source = [];
+
+  // 14 Chinese Pop tracks (Primary = Chinese Mix, not bloating Pop & Ballads)
+  for (let i = 1; i <= 14; i++) {
+    const id = `dna_cn_${i}`;
+    source.push({ id, videoId: id, title: `CN Song ${i}`, artist: `CN Singer ${i}`, duration: '3:30' });
+    classified.push({ videoId: id, genre: 'Pop', emotion: 'Romantic', language: 'Chinese', country: 'China', confidence: 'high', reason: 'Mandopop' });
+  }
+  // 12 Russian tracks + 3 Belarus small neighbor tracks (Balance Pass folds Belarus -> Russia)
+  for (let i = 1; i <= 15; i++) {
+    const id = `dna_ru_${i}`;
+    const country = i <= 12 ? 'Russia' : 'Belarus';
+    const lang = i <= 12 ? 'Russian' : 'Belarusian';
+    source.push({ id, videoId: id, title: `RU Track ${i}`, artist: `RU Band ${i}`, duration: '3:15' });
+    classified.push({ videoId: id, genre: 'Rock', emotion: 'Energetic', language: lang, country, confidence: 'high', reason: 'Post-Soviet' });
+  }
+  // 12 French Pop tracks + 2 Belgian French tracks -> unified into France
+  for (let i = 1; i <= 14; i++) {
+    const id = `dna_fr_${i}`;
+    source.push({ id, videoId: id, title: `Paris Nuit ${i}`, artist: `FR Artist ${i}`, duration: '3:10' });
+    classified.push({ videoId: id, genre: 'Pop', emotion: 'Chill', language: 'French', country: i <= 12 ? 'France' : 'Belgium', confidence: 'high', reason: 'Francophone' });
+  }
+  // 10 Hard Rock + 3 Industrial Metal (< MIN_PLAYLIST_SIZE 12 -> Balance Pass merges Industrial Metal into Hard Rock & Metal)
+  for (let i = 1; i <= 13; i++) {
+    const id = `dna_metal_${i}`;
+    const genre = i <= 10 ? 'Hard Rock' : 'Industrial Metal';
+    source.push({ id, videoId: id, title: `Heavy Cut ${i}`, artist: `Metal Act ${i}`, duration: '4:00' });
+    classified.push({ videoId: id, genre, emotion: i % 2 === 0 ? 'Melancholic' : 'Aggressive', language: 'English', country: 'United Kingdom', confidence: 'high', reason: 'Heavy guitars' });
+  }
+  // 12 English Pop + 2 Netherlands Big Room tracks (Netherlands pruned to Sonic DNA Festival EDM; Pop includes mixed emotions for Emotion Sort test)
+  for (let i = 1; i <= 12; i++) {
+    const id = `dna_en_pop_${i}`;
+    const emo = i <= 4 ? 'Melancholic' : i <= 8 ? 'Chill' : 'Euphoric';
+    source.push({ id, videoId: id, title: `EN Pop ${i}`, artist: `Pop Star ${i}`, duration: '3:05' });
+    classified.push({ videoId: id, genre: 'Pop', emotion: emo, language: 'English', country: 'United States', confidence: 'high', reason: 'English pop' });
+  }
+  for (let i = 1; i <= 2; i++) {
+    const id = `dna_nl_${i}`;
+    source.push({ id, videoId: id, title: `Dutch Drop ${i}`, artist: `DJ ${i}`, duration: '3:20' });
+    classified.push({ videoId: id, genre: 'Big Room', emotion: 'Euphoric', language: 'English', country: 'Netherlands', confidence: 'high', reason: 'Festival EDM' });
+  }
+
+  // 70 tracks triggers large-library Playlist DNA + Balance Pass (`minSize` default 4 at >=60 or explicit 12 via options)
+  const plan = buildDeterministicPlaylistPlan(classified, source, '', 'Mixed Library', { minPlaylistSize: 12 });
+  const names = plan.playlists.map((p) => p.name);
+
+  // Chinese & Belgian French go to Chinese Mix & France (neither spawns French Mix/Belgium/Belarus fragments; Netherlands drops to Sonic DNA)
+  assert.ok(names.includes('Chinese Mix'));
+  assert.ok(names.includes('Russia'));
+  assert.ok(names.includes('France'));
+  assert.ok(!names.includes('Belarus'), 'Belarus (<12) should roll into Russia');
+  assert.ok(!names.includes('Belgium'), 'Belgium French should unify into France');
+  assert.ok(!names.includes('French Mix'), 'French Mix should unify into France');
+  assert.ok(!names.includes('Netherlands'), 'Unrequested English EDM exporter country should not form a country playlist');
+
+  const ruPl = plan.playlists.find((p) => p.name === 'Russia');
+  assert.equal(ruPl.trackIds.length, 15);
+  const frPl = plan.playlists.find((p) => p.name === 'France');
+  assert.equal(frPl.trackIds.length, 14);
+
+  // Chinese/Russian/French Pop did NOT leak into Pop & Ballads (which keeps only the 12 English Pop tracks!)
+  const popPl = plan.playlists.find((p) => p.name === 'Pop & Ballads');
+  assert.ok(popPl);
+  assert.equal(popPl.trackIds.length, 12);
+  // Emotion tie-breaker orders Euphoric -> Chill -> Melancholic inside Pop & Ballads
+  assert.ok(popPl.trackIds.slice(0, 4).every((id) => Number(id.split('_').pop()) >= 9));
+  assert.ok(popPl.trackIds.slice(8, 12).every((id) => Number(id.split('_').pop()) <= 4));
+
+  // Balance Pass folded the 3 Industrial Metal tracks into Hard Rock & Metal (10 + 3 = 13 >= 12)
+  const metalPl = plan.playlists.find((p) => p.name === 'Hard Rock & Metal');
+  assert.ok(metalPl);
+  assert.equal(metalPl.trackIds.length, 13);
+  assert.ok(!names.includes('Industrial Metal & NDH'));
+});
+
+test('applyCulturalCuration & Pass-3 curatePlaylistsWithAI name cultural phenomena while blocking forbidden splits and fake IDs', async () => {
+  const { applyCulturalCuration } = require('./smart-sorter');
+  const { curatePlaylistsWithAI, culturalCuratorSchema, classifyBatchSchema, setFetchForTests } = require('./ai-provider');
+  assert.equal(culturalCuratorSchema.additionalProperties, false);
+  assert.ok(classifyBatchSchema.properties.tracks.items.properties.scene);
+
+  const source = [
+    { id: 'c1', videoId: 'c1', title: 'Sudno', artist: 'Molchat Doma' },
+    { id: 'c2', videoId: 'c2', title: 'Silhouettes', artist: 'SadSvit' },
+    { id: 'c3', videoId: 'c3', title: 'When Dark Descends', artist: 'Plenka' },
+    { id: 'p1', videoId: 'p1', title: 'Montagem', artist: 'MC Phonk' },
+    { id: 'p2', videoId: 'p2', title: 'Cowbell Drift', artist: 'DVRST' },
+    { id: 'f1', videoId: 'f1', title: "I Don't Want to See Tomorrow", artist: 'Nat King Cole' },
+    { id: 'f2', videoId: 'f2', title: "The End of the World", artist: 'Skeeter Davis' },
+    { id: 'f3', videoId: 'f3', title: "Maybe", artist: 'The Ink Spots' },
+    { id: 'f4', videoId: 'f4', title: 'Kiss to Build a Dream On', artist: 'Louis Armstrong' },
+    { id: 'g1', videoId: 'g1', title: 'Normal Pop 1', artist: 'Pop Artist 1' },
+    { id: 'g2', videoId: 'g2', title: 'Normal Pop 2', artist: 'Pop Artist 2' },
+    { id: 'g3', videoId: 'g3', title: 'Normal Pop 3', artist: 'Pop Artist 3' },
+  ];
+
+  const basePlan = {
+    tracks: source.map((s) => ({ videoId: s.videoId, genre: 'Pop', emotion: s.videoId === 'f2' ? 'Melancholic' : 'Nostalgic', language: 'English', country: 'United States' })),
+    playlists: [
+      { name: 'Post-Punk, Darkwave & Emo', category: 'mood', description: 'Post-punk', reason: 'Post-punk', trackIds: ['c1', 'c2', 'c3'] },
+      { name: 'Phonk', category: 'genre', description: 'Unified phonk', reason: 'Unified phonk', trackIds: ['p1', 'p2'] },
+      { name: 'Pop & Ballads', category: 'genre', description: 'Pop', reason: 'Pop', trackIds: ['f1', 'f2', 'f3', 'f4', 'g1', 'g2', 'g3'] },
+    ],
+    reviewNotes: [{ videoId: 'f4', reason: 'Kept unassigned as an isolated singleton.' }],
+    audit: { nonSongs: [], duplicates: [] },
+  };
+
+  // Direct deterministic validation: blocks renaming Phonk -> Brazilian Phunk, blocks Korean Pop spotlight, blocks fake IDs.
+  const curated = applyCulturalCuration(basePlan, {
+    renames: [
+      { currentName: 'Post-Punk, Darkwave & Emo', culturalTitle: 'Doomer & Post-Soviet Darkwave', description: 'Bleak post-Soviet doomer cuts.', reason: 'Cultural movement match' },
+      { currentName: 'Phonk', culturalTitle: 'Brazilian Phunk', description: 'Forbidden split!', reason: 'Bad rename' },
+    ],
+    spotlights: [
+      { title: 'Fallout Pre-War Radio', category: 'era', description: 'Atomic pre-war nostalgia.', reason: 'Fallout radio staples', trackIds: ['f1', 'f2', 'f3', 'f4', 'HALLUCINATED_ID'] },
+      { title: 'Korean Pop', category: 'genre', description: 'Forbidden country pop.', reason: 'Bad split', trackIds: ['g1', 'g2', 'g3'] },
+    ],
+  }, source, { minSpotlight: 4 });
+
+  const titles = curated.playlists.map((p) => p.name);
+  assert.ok(titles.includes('Doomer & Post-Soviet Darkwave'));
+  assert.ok(titles.includes('Phonk') && !titles.includes('Brazilian Phunk'), 'Phonk must remain unified and locked');
+  assert.ok(titles.includes('Fallout Pre-War Radio'));
+  assert.ok(!titles.includes('Korean Pop'), 'Country-prefixed Pop title must be blocked');
+
+  const fallout = curated.playlists.find((p) => p.name === 'Fallout Pre-War Radio');
+  assert.deepEqual(new Set(fallout.trackIds), new Set(['f1', 'f2', 'f3', 'f4']));
+  // Pop & Ballads should now only contain g1, g2, g3 (Fallout tracks cleanly extracted out of donor Pop bucket!)
+  const pop = curated.playlists.find((p) => p.name === 'Pop & Ballads');
+  assert.deepEqual(new Set(pop.trackIds), new Set(['g1', 'g2', 'g3']));
+
+  // Live wrapper test for `curatePlaylistsWithAI` using mock Gemini endpoint.
+  const saved = { AI_PROVIDER: process.env.AI_PROVIDER, AI_MODEL: process.env.AI_MODEL, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  process.env.AI_PROVIDER = 'gemini';
+  process.env.AI_MODEL = 'gemini-3.5-flash-lite';
+  process.env.GEMINI_API_KEY = 'test-key';
+  setFetchForTests(async (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.ok(body.generationConfig.responseSchema.properties.renames);
+    assert.ok(body.generationConfig.responseSchema.properties.spotlights);
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  renames: [{ currentName: 'Post-Punk, Darkwave & Emo', culturalTitle: 'Doomer', description: 'Doomer classics', reason: 'Cultural match' }],
+                  spotlights: [{ title: 'Fallout Pre-War Radio', category: 'era', description: 'Pre-war radio', reason: 'Cultural match', trackIds: ['f1', 'f2', 'f3', 'f4'] }],
+                }),
+              }],
+            },
+          }],
+        });
+      },
+    };
+  });
+  try {
+    const aiCurated = await curatePlaylistsWithAI(basePlan, source, '', '', { minSpotlight: 4 });
+    assert.ok(aiCurated.playlists.some((p) => p.name === 'Doomer'));
+    assert.ok(aiCurated.playlists.some((p) => p.name === 'Fallout Pre-War Radio'));
+  } finally {
+    setFetchForTests(null);
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
