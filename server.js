@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { getAIStatus, buildPlaylistPlan } = require('./ai-provider');
+const { auditPlaylist, classifyTrack } = require('./smart-sorter');
 const { defaultStore: supabase, createSupabaseStore } = require('./supabase-store');
 const {
   parseDurationMs,
@@ -500,12 +501,17 @@ function saveImportedPlaylist(session,source,title,tracks) {
     return {
       id:track.videoId||track.id||`${source}_${index+1}`,
       videoId:track.videoId||track.id||`${source}_${index+1}`,
+      uri:track.uri||'',
       title:String(track.title||'').slice(0,300),
       artist:String(track.artist||'').slice(0,200),
       album:String(track.album||'').slice(0,200),
       duration:track.duration||formatDuration(durMs),
       durationMs:durMs,
       isrc:normalizeIsrc(track.isrc),
+      genre:String(track.genre||'').slice(0,80),
+      emotion:String(track.emotion||'').slice(0,60),
+      language:String(track.language||'').slice(0,60),
+      country:String(track.country||'').slice(0,80),
       position:index,
     };
   }).filter(track=>track.title);
@@ -642,8 +648,39 @@ const server=http.createServer(async(req,res)=>{
       await supabase.deleteCheckpoint(key,session.id);
       return send(res,200,{ok:true});
     }
+    if(url.pathname==='/api/sort/audit'&&req.method==='POST'){
+      const input=await bodyJson(req);
+      const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';
+      if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});
+      const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);
+      if(!source.length)return send(res,400,{error:'This playlist has no available tracks to audit.'});
+      const title=String(input.title||'Music playlist').slice(0,120);
+      const audit=auditPlaylist(source,title);
+      return send(res,200,{...audit,sourceTracks:source,source:sourceProvider,sourcePlaylist:title});
+    }
+    if(url.pathname==='/api/sort/apply'&&req.method==='POST'){
+      const input=await bodyJson(req);
+      const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';
+      if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid source playlist.'});
+      const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);
+      const byId=new Map(source.map(track=>[track.videoId,track]));
+      const groups=Array.isArray(input.playlists)?input.playlists:[];
+      if(!groups.length)return send(res,400,{error:'Include at least one clean playlist group to save.'});
+      if(sourceProvider==='file'&&input.replaceSource!==false)session.importedPlaylists?.delete(input.playlistId);
+      const created=[];
+      for(const group of groups.slice(0,24)){
+        const name=String(group?.name||'').trim().slice(0,100);
+        const rawIds=Array.isArray(group?.trackIds)?group.trackIds:[];
+        const tracks=rawIds.map(id=>{const src=byId.get(id);if(!src)return null;const meta=classifyTrack(src);return {...src,genre:meta.genre,emotion:meta.emotion,language:meta.language,country:meta.country};}).filter(Boolean);
+        if(!name||!tracks.length)continue;
+        created.push(saveImportedPlaylist(session,'file',name,tracks));
+      }
+      if(!created.length)return send(res,400,{error:'No matching tracks were found for those playlists.'});
+      const allWorkspace=[...(session.importedPlaylists?.entries()||[])].filter(([,pl])=>pl.source==='file').map(([id,pl])=>({id,title:pl.title,count:pl.tracks.length,privacy:'Local file',source:'file'}));
+      return send(res,200,{ok:true,created,playlists:allWorkspace});
+    }
     if(url.pathname==='/api/ai/suggest'&&req.method==='POST'){
-      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'Music playlist').slice(0,120);const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title);const ai=getAIStatus();return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:ai.provider,model:ai.model,sourcePlaylist:title});
+      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'Music playlist').slice(0,120);const mode=['smart','ai','auto'].includes(input.mode)?input.mode:'auto';const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title,{mode});const ai=getAIStatus();const isBuiltIn=plan.engine==='built-in-rules';return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:isBuiltIn?'Built-in Smart Engine':ai.provider,model:isBuiltIn?'taxonomy-v1':ai.model,sourcePlaylist:title});
     }
     if(url.pathname==='/api/history'&&req.method==='GET'){
       const remote=await supabase.listTransfers(session.id);

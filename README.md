@@ -12,6 +12,7 @@ If you are studying how this app works end-to-end (written step-by-step in handb
 | [02 · Track Matching, ISRC & Quota Defense](docs/02-matching-and-quota.md) | Cleaning noisy titles, ISRC + duration scoring, Deezer pre-tagging, 0-call URI pass-through, per-Client-ID pacing queues, and BYO Client ID |
 | [03 · Database Setup (Supabase Postgres)](docs/03-database.md) | Creating the Supabase project, running [supabase/schema.sql](supabase/schema.sql), RLS setup, `sb_secret_` vs legacy JWT headers, and PostgREST helpers |
 | [04 · Imports, Smart Sync, Rollback & Deployment](docs/04-import-sync-rollback.md) | Multi-format CSV/JSON parsers, Smart Sync deduplication, one-click Undo rollback, partial checkpoints, and `Dockerfile` deployment |
+| [05 · Smart Sorting & Vibe-Clash Auditing](docs/05-smart-sorting-and-vibe-audit.md) | Universal genre taxonomy, script detection, non-song/duplicate quarantine, vibe-family separation, and zero-key + hybrid playlist splitting |
 | [Changelog](CHANGELOG.md) | Plain-language log of every bugfix and feature upgrade added over time |
 
 ## Run locally
@@ -23,15 +24,17 @@ Requires Node.js 20 or newer. The server uses Node built-ins; no npm packages ne
 3. Open `http://127.0.0.1:8787`.
 4. Agree to the Terms and Privacy Policy, connect your source/destination services (or pick **Local CSV / JSON file(s)**), review matches, then create or sync a private destination playlist.
 
-## AI playlist suggestions
+## Smart sorting & vibe-clash auditing (works with 0 AI keys)
 
-AI is optional and provider-neutral. Choose `openai`, `anthropic`, or `gemini` with `AI_PROVIDER`, set `AI_MODEL`, and provide that provider's API key in `.env`. The API key stays on the local server and is never sent to the browser. The UI shows the active provider and model.
+`migrate` includes a built-in universal sorting and auditing engine ([smart-sorter.js](smart-sorter.js) + [taxonomy.json](taxonomy.json)) that works out of the box without any paid AI key, plus optional Hybrid AI support when `AI_PROVIDER` (`openai`, `anthropic`, or `gemini`), `AI_MODEL`, and its API key are configured in `.env`.
 
-After connecting a source (YouTube or Spotify) or loading local CSV/JSON files, select a playlist and choose **Analyze selected playlist**. The app sends track titles, artist/channel names, source IDs, and your optional organization prompt to the configured model in batches of 40. It asks for one genre, emotion, vocal language, and country per track, plus cohesive playlist suggestions and low-confidence review notes. You can expand each suggestion to inspect the included tracks and tags. Nothing is changed on a music service until you choose a suggested group, review destination matches, select tracks, and confirm creation.
+After loading playlists from YouTube, Spotify, QQ Music, NetEase, or CSV/JSON files, select any playlist and use:
 
-AI provider API usage can incur charges. See the in-app Privacy Policy for exactly what is sent. Without an AI provider configured, transfers still work and the organizer stays unavailable.
+- **◈ Audit vibes & clashes** (`POST /api/sort/audit`): Detects incompatible sonic vibe families mixed together (e.g. Afrobeats mixed with Bossa Nova/MPB, Rock, or Reggae), vocal language mismatches inside regional playlists, non-song DJ mixes/videos, and duplicate tracks — with one-click cleanup or split options.
+- **✧ Smart-sort / split playlist** (`POST /api/ai/suggest`): Classifies tracks cleanly using Built-in Smart Rules or Hybrid AI + Vibe Guardrails (post-validating LLM groups so bad catch-alls are automatically caught and split).
+- **Save sorted playlists to workspace** (`POST /api/sort/apply`): Saves cohesive split playlists straight into your session workspace so you can immediately **↓ Backup CSV** or **Transfer all playlists** to Spotify or Apple Music with ISRC matching and Smart Sync.
 
-For ongoing personalization, copy `.local-playlist-preferences.example.md` to `.local-playlist-preferences.md` and add your own boundaries and naming rules. The local file is ignored by Git and included in AI requests only when you run an analysis. This checkout has a private preference file based on the owner's playlist corrections; it is not part of the GitHub repository.
+For ongoing personalization, copy `.local-playlist-preferences.example.md` to `.local-playlist-preferences.md` and add your own boundaries and naming rules. The local file is ignored by Git and included in Hybrid AI requests only when you run an analysis. This checkout has a private preference file based on the owner's playlist corrections; it is not part of the GitHub repository.
 
 ## Design notes from other music tools
 

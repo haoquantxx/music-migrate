@@ -140,7 +140,9 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
     const aiStatus = await fetch(`${base}/api/ai/status`);
     assert.equal(aiStatus.status, 200);
     const aiJson = await aiStatus.json();
-    assert.equal(typeof aiJson.configured, 'boolean');
+    assert.equal(aiJson.configured, true);
+    assert.equal(aiJson.builtInReady, true);
+    assert.ok(body.includes('id="audit-playlist"'));
 
     // Empty name + no existingPlaylistId rejected
     const badTransfer = await fetch(`${base}/api/transfer`, {
@@ -450,5 +452,129 @@ test('createSupabaseStore falls back cleanly when unconfigured and syncs PostgRE
     assert.equal(tables.migration_checkpoints.size, 0);
   } finally {
     await new Promise((resolve) => mockDb.close(resolve));
+  }
+});
+
+test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and catches mixed vibe dumps', () => {
+  const {
+    normalizeGenre,
+    canonicalSongKey,
+    detectScriptLanguage,
+    auditPlaylist,
+    buildSmartPlaylistPlan,
+  } = require('./smart-sorter');
+
+  assert.equal(normalizeGenre('Brazilian Phunk'), 'Phonk');
+  assert.equal(normalizeGenre('Hard Techno'), 'Techno');
+  assert.equal(normalizeGenre('Russian Pop'), 'Pop');
+  assert.equal(normalizeGenre('Big Room EDM'), 'Big Room');
+  assert.equal(normalizeGenre('Electropop'), 'Electropop');
+
+  assert.equal(
+    canonicalSongKey("The Mama's And The Papa's", "California Dreamin' (Single Version)"),
+    canonicalSongKey('The Mamas & The Papas', "California Dreamin'")
+  );
+  assert.equal(detectScriptLanguage('Қайдасың'), 'Kazakh');
+  assert.equal(detectScriptLanguage('Плакала є і'), 'Ukrainian');
+  assert.equal(detectScriptLanguage('אהובי לב'), 'Hebrew');
+
+  // Mixed Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae + Boiler Room + duplicate
+  const mixed = [
+    { videoId: 'a1', title: 'Last Last', artist: 'Burna Boy', genre: 'Afrobeats', language: 'English', emotion: 'Chill' },
+    { videoId: 'a2', title: 'Calm Down', artist: 'Rema', genre: 'Afrobeats', language: 'English', emotion: 'Romantic' },
+    { videoId: 'a2_dup', title: 'Calm Down (Official Video)', artist: 'Rema', genre: 'Afrobeats', language: 'English', emotion: 'Romantic' },
+    { videoId: 'b1', title: 'Garota de Ipanema', artist: 'Tom Jobim', genre: 'Bossa Nova', language: 'Portuguese', emotion: 'Romantic' },
+    { videoId: 'b2', title: 'Sozinho (Live)', artist: 'Caetano Veloso', genre: 'MPB', language: 'Portuguese', emotion: 'Chill' },
+    { videoId: 'r1', title: 'Chicken In The Corn', artist: 'Brushy One String', genre: 'Reggae', language: 'English', emotion: 'Chill' },
+    { videoId: 'ns1', title: 'Nooriyah | Boiler Room London', artist: 'Boiler Room', duration: '1:01:20' },
+  ];
+  const audit = auditPlaylist(mixed, 'afrobeats, brazil & global groove');
+  assert.equal(audit.summary.nonSongsCount, 1);
+  assert.equal(audit.summary.duplicatesCount, 1);
+  assert.ok(audit.summary.vibeClashesCount >= 3);
+  assert.ok(audit.recommendedSplits.some((s) => s.name === 'Afrobeats & Amapiano'));
+  assert.ok(audit.recommendedSplits.some((s) => s.name === 'Bossa Nova & MPB'));
+
+  const plan = buildSmartPlaylistPlan(mixed, 'Keep vibes coherent');
+  assert.equal(plan.engine, 'built-in-rules');
+  assert.ok(plan.playlists.some((p) => p.name === 'Afrobeats & Amapiano'));
+  assert.ok(plan.playlists.some((p) => p.name === 'Bossa Nova & MPB'));
+  assert.ok(plan.reviewNotes.some((n) => n.videoId === 'ns1'));
+
+  const deAudit = auditPlaylist([
+    { videoId: 'g1', title: 'Du Hast', artist: 'Rammstein', language: 'German', genre: 'Industrial Metal' },
+    { videoId: 'g2', title: 'Friesenjung', artist: 'Ski Aggu', language: 'German', genre: 'Deutschrap' },
+    { videoId: 'e1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', language: 'English', genre: 'Eurodisco' },
+  ], 'Germany');
+  assert.equal(deAudit.summary.languageMismatchesCount, 1);
+  assert.equal(deAudit.languageMismatches[0].videoId, 'e1');
+});
+
+test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sort/apply work end-to-end without LLM keys', async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+  try {
+    const s = await fetch(`${base}/api/status`);
+    const cookie = s.headers.get('set-cookie')?.split(';')[0] || '';
+    const csv = [
+      'videoId,title,artists,duration,country,genre,emotion,language',
+      'a1,Last Last,Burna Boy,2:53,Nigeria,Afrobeats,Chill,English',
+      'a2,Soundgasm,Rema,3:24,Nigeria,Afrobeats,Romantic,English',
+      'b1,Garota de Ipanema,Tom Jobim,3:15,Brazil,Bossa Nova,Romantic,Portuguese',
+      'b2,Chove Chuva,Jorge Ben,3:05,Brazil,MPB,Romantic,Portuguese',
+      'mix1,1 Hour Electro Swing Mix,The Musical Ghost,1:01:38,International,Electro-Swing,Playful,English',
+    ].join('\n');
+
+    const imp = await fetch(`${base}/api/import/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ files: [{ name: 'afrobeats_brazil_global_playlist.csv', content: csv }] }),
+    });
+    assert.equal(imp.status, 200);
+    const pl = (await imp.json()).playlists[0];
+
+    const audResp = await fetch(`${base}/api/sort/audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title }),
+    });
+    assert.equal(audResp.status, 200);
+    const audJson = await audResp.json();
+    assert.equal(audJson.summary.nonSongsCount, 1);
+    assert.equal(audJson.summary.vibeClashesCount, 2);
+
+    const sugResp = await fetch(`${base}/api/ai/suggest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title, mode: 'smart' }),
+    });
+    assert.equal(sugResp.status, 200);
+    const sugJson = await sugResp.json();
+    assert.equal(sugJson.engine, 'built-in-rules');
+    assert.ok(sugJson.playlists.length >= 2);
+
+    const applyResp = await fetch(`${base}/api/sort/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ source: 'file', playlistId: pl.id, playlists: sugJson.playlists, replaceSource: true }),
+    });
+    assert.equal(applyResp.status, 200);
+    const applyJson = await applyResp.json();
+    assert.equal(applyJson.ok, true);
+    assert.ok(applyJson.playlists.some((p) => p.title === 'Afrobeats & Amapiano'));
+    assert.ok(applyJson.playlists.some((p) => p.title === 'Bossa Nova & MPB'));
+
+    const bossaPl = applyJson.playlists.find((p) => p.title === 'Bossa Nova & MPB');
+    const expResp = await fetch(`${base}/api/source/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ source: 'file', playlistId: bossaPl.id, title: bossaPl.title }),
+    });
+    const expJson = await expResp.json();
+    assert.ok(expJson.csv.includes('"Country","Genre","Emotion","Language"'));
+    assert.ok(expJson.csv.includes('"Bossa Nova"'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });

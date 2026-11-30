@@ -261,6 +261,10 @@ function normalizeNeutralTrack(raw = {}, index = 0) {
     duration: String(raw.durationStr || formatDuration(durationMs)).trim(),
     durationMs,
     isrc: normalizeIsrc(raw.isrc),
+    genre: String(raw.genre || '').trim().slice(0, 80),
+    emotion: String(raw.emotion || '').trim().slice(0, 60),
+    language: String(raw.language || '').trim().slice(0, 60),
+    country: String(raw.country || '').trim().slice(0, 80),
     position: index,
   };
 }
@@ -311,6 +315,10 @@ function parseImportedFiles(files = []) {
               durationMs: item.durationMs ?? item.duration_ms ?? item.duration,
               durationStr: typeof item.duration === 'string' ? item.duration : '',
               isrc: item.isrc,
+              genre: item.genre,
+              emotion: item.emotion,
+              language: item.language,
+              country: item.country,
             },
             idx
           )
@@ -341,6 +349,10 @@ function parseImportedFiles(files = []) {
         const idIdx = findCol('videoid', 'video id', 'id');
         const uriIdx = findCol('spotify uri', 'track uri', 'uri', 'url', 'spotify url');
         const playlistIdx = findCol('playlist', 'playlists', 'playlist name');
+        const genreIdx = findCol('genre');
+        const emotionIdx = findCol('emotion', 'mood');
+        const langIdx = findCol('language', 'vocal language');
+        const countryIdx = findCol('country', 'region');
 
         if (titleIdx >= 0) {
           const grouped = new Map();
@@ -364,11 +376,20 @@ function parseImportedFiles(files = []) {
                 assumeDurationMs: durMsIdx >= 0,
                 durationStr: durIdx >= 0 ? cols[durIdx] : '',
                 isrc: isrcIdx >= 0 ? cols[isrcIdx] : '',
+                genre: genreIdx >= 0 ? cols[genreIdx] : '',
+                emotion: emotionIdx >= 0 ? cols[emotionIdx] : '',
+                language: langIdx >= 0 ? cols[langIdx] : '',
+                country: countryIdx >= 0 ? cols[countryIdx] : '',
               },
               r - 1
             );
             const rawPls = playlistIdx >= 0 ? (cols[playlistIdx] || '').split(',').map((s) => s.trim()).filter(Boolean) : [];
-            const targetNames = rawPls.length ? rawPls.filter((p) => p.toLowerCase() !== 'unassigned') : [defaultTitle];
+            const targetNames = rawPls.length
+              ? rawPls.filter((p) => {
+                  const low = p.toLowerCase();
+                  return low !== 'unassigned' && !low.startsWith('duplicate');
+                })
+              : [defaultTitle];
             if (!targetNames.length) continue;
             for (const pName of targetNames) {
               if (!grouped.has(pName)) grouped.set(pName, []);
@@ -414,9 +435,12 @@ function csvEscape(value) {
 }
 
 function tracksToCsv(playlistTitle, tracks = []) {
-  const rows = [['Playlist', 'Title', 'Artist', 'Album', 'Duration', 'Duration Ms', 'ISRC', 'Source ID', 'URI']];
+  const hasMeta = tracks.some((t) => t.genre || t.emotion || t.language || t.country);
+  const header = ['Playlist', 'Title', 'Artist', 'Album', 'Duration', 'Duration Ms', 'ISRC', 'Source ID', 'URI'];
+  if (hasMeta) header.push('Country', 'Genre', 'Emotion', 'Language');
+  const rows = [header];
   for (const t of tracks) {
-    rows.push([
+    const row = [
       playlistTitle || '',
       t.title || '',
       t.artist || '',
@@ -426,7 +450,9 @@ function tracksToCsv(playlistTitle, tracks = []) {
       t.isrc || '',
       t.videoId || t.id || '',
       t.uri || '',
-    ]);
+    ];
+    if (hasMeta) row.push(t.country || '', t.genre || '', t.emotion || '', t.language || '');
+    rows.push(row);
   }
   return rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
 }

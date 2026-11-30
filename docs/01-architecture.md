@@ -39,8 +39,9 @@ Each file has a single responsibility so students can read one module at a time:
 | [app.js](../app.js) | UI state, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
 | [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, rate-limit queue, transfer engine | Node server |
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
+| [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |
 | [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with graceful local fallback | Node server |
-| [ai-provider.js](../ai-provider.js) | Provider-neutral batched track tagging & playlist suggestions | Node server |
+| [ai-provider.js](../ai-provider.js) | Hybrid AI + rule-based organizer validating LLM outputs against vibe & language rules | Node server |
 | [supabase/schema.sql](../supabase/schema.sql) | Postgres tables, partial indexes, and Row Level Security setup | Supabase SQL |
 | [server.test.js](../server.test.js) | Unit & mock-server integration tests using Node's built-in `node:test` | Node CLI |
 

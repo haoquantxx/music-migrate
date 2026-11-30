@@ -1,0 +1,642 @@
+/**
+ * Universal, rule-based music classifier, anti-mistake vibe auditor, and zero-key
+ * Smart Playlist Organizer backed by taxonomy.json.
+ *
+ * Designed to prevent common sorting bugs for ANY listener:
+ *   - Catch-all mixed vibe dumps (e.g. Afrobeats mixed with Bossa Nova, Rock, Reggae)
+ *   - Decorative country/mood prefixes on genres ("Brazilian Phunk" -> "Phonk", "Russian Pop" -> "Pop")
+ *   - Vocal language mismatches inside country/language playlists (artist origin != singing language)
+ *   - Non-song DJ sets / Boiler Room videos / tutorials / interviews sneaking into playlists
+ *   - Duplicate tracks across alternate uploads
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { cleanSearchInputs, parseDurationMs } = require('./catalog-utils');
+
+const TAXONOMY_PATH = path.join(__dirname, 'taxonomy.json');
+const taxonomy = JSON.parse(fs.readFileSync(TAXONOMY_PATH, 'utf8'));
+
+const DIRECT_GENRE_CI = new Map(
+  Object.entries(taxonomy.direct_genre_map || {}).map(([k, v]) => [k.toLowerCase(), v])
+);
+const KEEP_EXCEPTIONS = new Set(taxonomy.genre_keep_exceptions || []);
+const BROAD_COUNTRY_BAN = new Set((taxonomy.broad_country_banlist || []).map((c) => c.toLowerCase()));
+const GENRE_FAMILY_CI = new Map(
+  Object.entries(taxonomy.genre_families || {}).map(([k, v]) => [k.toLowerCase(), v])
+);
+const PREFIX_RES = (taxonomy.country_prefix_patterns || []).map((pat) => new RegExp(pat, 'i'));
+
+const GENRE_BUCKET_BY_GENRE = new Map();
+for (const bucket of taxonomy.vibe_buckets || []) {
+  for (const genre of bucket.genres || []) {
+    GENRE_BUCKET_BY_GENRE.set(genre.toLowerCase(), bucket);
+  }
+}
+
+const GENRE_RULES = [
+  ['Phonk', ['phonk', 'phunk', 'montagem', 'automotivo', 'ultra slowed', 'drift phonk']],
+  ['Baile Funk', ['baile funk', 'funk carioca', 'mc fioti', 'mc kevinho', 'pedro sampaio']],
+  ['Afrobeats', ['afrobeats', 'afropop', 'afrobeat', 'amapiano', 'burna boy', 'rema', 'ckay', 'spinall', 'amaarae', 'wizkid', 'asake', 'tems', 'kabza de small']],
+  ['Bossa Nova', ['bossa nova', 'tom jobim', 'antonio carlos jobim', 'joao gilberto', 'joão gilberto', 'garota de ipanema', 'stan getz']],
+  ['MPB', ['mpb', 'musica popular brasileira', 'caetano veloso', 'jorge ben', 'rodrigo amarante', 'duda beat', 'chico buarque', 'elis regina']],
+  ['Reggae', ['reggae', 'bob marley', 'peter tosh', 'brushy one string', 'tiken jah fakoly', 'damian marley', 'dub']],
+  ['Electro-Swing', ['electro-swing', 'electro swing', 'caravan palace', 'parov stelar', 'big bad voodoo daddy', 'wolfgang lohr']],
+  ['Instrumental Score', ['instrumental score', 'film score', 'soundtrack', 'hans zimmer', 'ramin djawadi', 'yanni', 'carolina eyck', 'ludovico einaudi', 'max richter', 'trevor jones']],
+  ['Lo-Fi', ['lo-fi', 'lofi', 'chillhop', 'beats to relax', 'study beats']],
+  ['Acid', ['acid techno', 'acid house', 'acid arab', 'acid blood', '303', 'acid']],
+  ['Tropical House', ['tropical house', 'kygo', 'robin schulz', 'lost frequencies', 'felix jaehn', 'sam feldt', 'matoma', 'jonas blue', 'super-hi']],
+  ['Melodic Techno', ['melodic techno', 'afterlife', 'anyma', 'artbat', 'argy', 'korolova']],
+  ['Melodic House', ['melodic house', 'organic house', 'deep house', 'monolink', 'rüfüs', 'rufus du sol', 'flume', 'parra for cuva', 'vicetone', 'goldfish']],
+  ['Hardstyle', ['hardstyle', 'rawstyle', 'frenchcore', 'uptempo', 'sub zero project', 'brennan heart', 'headhunterz', 'darren styles', 'dr. peacock', 'jebroer']],
+  ['Hardbass', ['hardbass', 'russian village boys', 'gspd', 'xs project', 'dj blyatman']],
+  ['Techno', ['hard techno', 'hardtechno', 'hardtekk', 'tekkno', 'techno', 'schranz', 'brutalismus', 'klangkuenstler', 'i hate models', 'nico moreno', 'fantasm', 'vieze asbak']],
+  ['Psytrance', ['psytrance', 'psy-trance', 'vini vici', 'infected mushroom', 'mandragora', 'ghost rider']],
+  ['Dubstep', ['dubstep', 'skrillex', 'zeds dead', 'excision', 'kayzo']],
+  ['Drum and Bass', ['drum and bass', 'drum & bass', 'dnb', 'liquid dnb', 'pendulum', 'kenya grace']],
+  ['Big Room', ['big room', 'festival edm', 'hardwell', 'blasterjaxx', 'kshmr', 'ummet ozcan', 'dimitri vegas', 'timmy trumpet', 'martin garrix', 'tiësto']],
+  ['Eurodisco', ['eurodisco', 'italo disco', 'modern talking', 'boney m', 'c.c. catch', 'ricchi e poveri', 'bad boys blue', 'al bano']],
+  ['Eurodance', ['eurodance', "gigi d'agostino", 'basshunter', 'eiffel 65', 'haddaway', 'sash!']],
+  ['House', ['french house', 'tech house', 'polo & pan', 'fatboy slim', 'mall grab', 'disclosure', 'fred again', 'house']],
+  ['Synthwave', ['synthwave', 'retrowave', 'outrun', 'kavinsky', 'carpenter brut', 'sovietwave']],
+  ['Darkwave', ['darkwave', 'coldwave', 'cold wave', 'boy harsher', 'she past away', 'mareux', 'mr.kitty', 'plenka']],
+  ['Post-Punk', ['post-punk', 'post punk', 'molchat doma', 'kino', 'кино', 'joy division', 'sadsvit', 'vtoroi ka', 'буерак']],
+  ['Synth-Pop', ['synth-pop', 'synthpop', 'depeche mode', 'new order', 'mgmt', 'crystal castles']],
+  ['Hyperpop', ['hyperpop', '100 gecs', 'sophie', 'horsegiirl', 'elyotto', 'alice gas', 'kim petras', 'dorian electra']],
+  ['Electropop', ['electropop', 'dance-pop', 'charli xcx', 'lady gaga', 'troye sivan', 'caroline polachek']],
+  ['Cloud Rap', ['cloud rap', 'bladee', 'yung lean', 'ecco2k']],
+  ['Emo Rap', ['emo rap', 'lil peep', 'xxxtentacion', 'juice wrld', '$uicideboy$']],
+  ['Alt-R&B', ['alt-r&b', 'alternative r&b', 'frank ocean', 'the neighbourhood', 'chase atlantic', 'joji']],
+  ['Indie Pop', ['indie pop', 'bedroom pop', 'aurora', 'lana del rey', 'billie eilish']],
+  ['Dream Pop', ['dream pop', 'beach house', 'alvvays', 'cocteau twins']],
+  ['Industrial Metal', ['industrial metal', 'neue deutsche härte', 'rammstein', 'eisbrecher', 'lindemann']],
+  ['Power Metal', ['power metal', 'powerwolf', 'sabaton', 'blind guardian', 'dragonforce', 'wind rose']],
+  ['Folk Metal', ['folk metal', 'viking metal', 'eluveitie', 'korpiklaani', 'tyr', 'finntroll', 'skálmöld', 'turisas', 'the hu']],
+  ['Nu-Metal', ['nu-metal', 'nu metal', 'slipknot', 'korn', 'marilyn manson', 'system of a down', 'linkin park']],
+  ['Medieval Folk', ['medieval folk', 'bardcore', 'tavern', 'faun', 'skald', 'heilung', 'alestorm']],
+  ['Folk Rock', ['folk rock', 'protest folk', 'bob dylan', 'joan baez', 'leonard cohen', 'mamas & the papas', 'mamas and the papas']],
+  ['Hard Rock', ['hard rock', 'black sabbath', 'ac/dc', 'led zeppelin', 'aerosmith', 'deep purple', 'ghost', 'bon jovi']],
+  ['Pop-Punk', ['pop-punk', 'pop punk', 'blink-182', 'sum 41', 'my chemical romance']],
+  ['Alternative Rock', ['alternative rock', 'alt-rock', 'grunge', 'radiohead', 'nirvana', 'fontaines d.c.', 'arctic monkeys']],
+  ['Vocal Jazz', ['vocal jazz', 'crooner', 'frank sinatra', 'ella fitzgerald', 'the ink spots', 'bing crosby', 'nat king cole', 'cab calloway']],
+  ['Chanson', ['chanson', 'estrada', 'charles aznavour', 'jacques brel', 'edith piaf', 'édith piaf', 'joe dassin', 'dalida']],
+  ['Turbo-Folk', ['turbo-folk', 'turbo folk', 'azis', 'ceca', 'neda ukraden', 'tanja savic']],
+  ['Comedy Rap', ['comedy rap', 'bbno$', 'yung gravy', 'lonely island']],
+  ['Pop Rap', ['pop rap', 'oliver tree', 'pitbull', 'flo rida']],
+  ['Trap', ['trap', 'playboi carti', 'travis scott', '21 savage', 'higher brothers', 'apashe']],
+  ['Hip-Hop', ['hip-hop', 'hip hop', 'rap', 'drill', 'deutschrap', 'eminem', 'dr. dre', 'die antwoord', 'princess nokia']],
+  ['Reggaeton', ['reggaeton', 'urbano', 'daddy yankee', 'bad bunny', 'don omar']],
+  ['Country', ['country', 'johnny cash', 'marty robbins', 'dolly parton', 'john denver']],
+  ['Comedy', ['parody', 'meme', 'comedy', 'tommy cash', 'little big']],
+];
+
+const EMOTION_KEYWORDS = [
+  ['Aggressive', ['phonk', 'baile funk', 'hardstyle', 'hardbass', 'industrial metal', 'power metal', 'folk metal', 'nu-metal', 'gangsta', 'drill', 'trap', 'acid']],
+  ['Melancholic', ['post-punk', 'darkwave', 'emo rap', 'sad', 'hurt', 'broken', 'alone', 'cry', 'goodbye', 'tear']],
+  ['Euphoric', ['big room', 'tropical house', 'eurodance', 'edm', 'euphoric', 'sun', 'holiday']],
+  ['Atmospheric', ['melodic techno', 'melodic house', 'organic house', 'dream pop', 'synthwave', 'instrumental score', 'ambient', 'slowed']],
+  ['Playful', ['comedy', 'comedy rap', 'electro-swing']],
+  ['Nostalgic', ['vocal jazz', 'chanson', 'estrada', 'eurodisco', 'folk rock', 'country']],
+  ['Romantic', ['ballad', 'love', 'amour', 'amor']],
+  ['Chill', ['indie pop', 'alt-r&b', 'lo-fi', 'bossa nova', 'mpb', 'afrobeats', 'reggae']],
+  ['Energetic', ['techno', 'house', 'electropop', 'pop-punk', 'hard rock', 'rock', 'hip-hop', 'rap', 'reggaeton', 'turbo-folk']],
+];
+
+const LATIN_LANG_CUES = [
+  ['Portuguese', ['bossa', 'mpb', 'samba', 'garota', 'ipanema', 'chove chuva', 'sozinho', 'montagem', 'baile', 'funk carioca', 'você', 'coração', 'saudade']],
+  ['Spanish', ['reggaeton', 'corridos', 'te quiero', 'bailando', 'la camisa', 'amor mío', 'el perdón', 'con calma', 'despacito']],
+  ['French', ['chanson', 'ne me quitte pas', 'la vie en rose', 'sous le ciel', 'je veux', 'amour plastique', 'aujourd', 'toujours']],
+  ['German', ['schrei nach liebe', 'du hast', 'deutschrap', 'vielleicht', 'schmerzen', 'liebe', 'nacht', 'herz', 'kleine']],
+  ['Turkish', ['sevgi', 'yalan', 'aşk', 'kalbim', 'gözlerin', 'şarkı', 'beni']],
+  ['Italian', ['felicità', 'italo disco', 'amore mio', 'ti amo', 'sarà perché', 'cantare']],
+  ['Polish', ['ż', 'ć', 'ł', 'ń', 'ś', 'ź']],
+];
+
+const REGIONAL_HINT_LANGUAGES = new Map([
+  ['germany', ['German']],
+  ['german', ['German']],
+  ['deutsch', ['German']],
+  ['france', ['French']],
+  ['french', ['French']],
+  ['russia', ['Russian', 'Ukrainian']],
+  ['russian', ['Russian', 'Ukrainian']],
+  ['china', ['Chinese']],
+  ['chinese', ['Chinese']],
+  ['mandopop', ['Chinese']],
+  ['japan', ['Japanese']],
+  ['japanese', ['Japanese']],
+  ['korea', ['Korean']],
+  ['korean', ['Korean']],
+  ['k-pop', ['Korean']],
+  ['arabic', ['Arabic']],
+  ['arab', ['Arabic']],
+  ['turkey', ['Turkish']],
+  ['turkish', ['Turkish']],
+  ['israel', ['Hebrew']],
+  ['hebrew', ['Hebrew']],
+  ['italy', ['Italian']],
+  ['italian', ['Italian']],
+  ['spain', ['Spanish']],
+  ['spanish', ['Spanish']],
+  ['poland', ['Polish']],
+  ['polish', ['Polish']],
+  ['greece', ['Greek']],
+  ['greek', ['Greek']],
+  ['kazakhstan', ['Kazakh']],
+  ['kazakh', ['Kazakh']],
+  ['uzbekistan', ['Uzbek', 'Persian', 'Azerbaijani', 'Uyghur', 'Kyrgyz']],
+  ['balkans', ['Serbian', 'Albanian', 'Romanian', 'Bulgarian', 'Bosnian', 'Croatian', 'Macedonian']],
+  ['india', ['Hindi', 'Punjabi', 'Urdu', 'Tamil', 'Telugu', 'Malayalam', 'Kannada']],
+  ['pakistan', ['Urdu', 'Punjabi', 'Hindi']],
+  ['georgia', ['Georgian']],
+]);
+
+const STRIP_SUFFIX_RE =
+  /\s*[\(\[](?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric\s+video|\s+mv)?|lyric\s+video|lyrics|audio|hd|4k|hq|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:original\s+)?radio\s+(?:edit|mix)|single\s+(?:edit|version)|album\s+version|version\s+edit|ao\s+vivo|with\s+band|live(?:\s+(?:at|in|on|from)\s+[^\)\]]+)?|(?:feat\.|ft\.|with)\s+[^\)\]]+|topic|explicit|clean)[\)\]]/gi;
+
+function foldDiacritics(text) {
+  return String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function cleanAlnum(text) {
+  return foldDiacritics(text)
+    .toLowerCase()
+    .replace(/['\u2018\u2019`]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function primaryArtistToken(artists) {
+  const norm = String(artists || '').normalize('NFKC').trim();
+  if (!norm) return '';
+  const parts = norm
+    .split(/\s*(?:,|&|•|\||\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b)\s*/i)
+    .map(cleanAlnum)
+    .filter(Boolean);
+  return parts[0] || cleanAlnum(norm);
+}
+
+function stripEditionNoise(title) {
+  let t = String(title || '').normalize('NFKC').trim();
+  let prev = null;
+  while (prev !== t) {
+    prev = t;
+    t = t.replace(STRIP_SUFFIX_RE, '').trim();
+  }
+  return t.replace(/\s+-\s+(?:official\s+(?:music\s+)?video|official\s+audio|topic)$/i, '').trim();
+}
+
+function canonicalSongKey(artist, title) {
+  const cleaned = cleanSearchInputs({ artist, title });
+  const baseTitle = stripEditionNoise(cleaned.title || title);
+  const tKey = cleanAlnum(baseTitle);
+  const aKey = primaryArtistToken(cleaned.artist || artist);
+  return aKey ? `${aKey}::${tKey}` : tKey;
+}
+
+function normalizeGenre(rawGenre) {
+  let g = String(rawGenre || '').replace(/\s+/g, ' ').trim();
+  if (!g) return 'Unknown';
+  if (KEEP_EXCEPTIONS.has(g)) return g;
+  const low = g.toLowerCase();
+  if (DIRECT_GENRE_CI.has(low)) return DIRECT_GENRE_CI.get(low);
+  if (low.includes('phonk') || low.includes('phunk')) return 'Phonk';
+  if (low.includes('hard techno') || low.includes('hardtekk') || low.includes('hardtechno')) return 'Techno';
+  if (/\s+edm$/.test(low) && low !== 'edm') {
+    const base = g.replace(/\s+edm$/i, '').trim();
+    g = DIRECT_GENRE_CI.get(base.toLowerCase()) || base;
+  }
+  for (const rx of PREFIX_RES) {
+    const candidate = g.replace(rx, '').trim();
+    if (candidate && candidate !== g && !KEEP_EXCEPTIONS.has(g)) {
+      return DIRECT_GENRE_CI.get(candidate.toLowerCase()) || candidate;
+    }
+  }
+  return g;
+}
+
+function isBroadCountry(country) {
+  const c = String(country || '').trim();
+  if (!c) return true;
+  if (BROAD_COUNTRY_BAN.has(c.toLowerCase())) return true;
+  return c.includes('&') && c !== 'Trinidad & Tobago' && c !== 'Bosnia & Herzegovina';
+}
+
+function vibeFamilyForGenre(genre) {
+  const g = normalizeGenre(genre);
+  if (!g || g === 'Unknown') return '';
+  return GENRE_FAMILY_CI.get(g.toLowerCase()) || g.toLowerCase();
+}
+
+function detectScriptLanguage(text) {
+  const s = String(text || '');
+  if (/[\u0600-\u06FF]/.test(s)) return /[پچژگکی]/.test(s) ? 'Persian' : 'Arabic';
+  if (/[\u0590-\u05FF]/.test(s)) return 'Hebrew';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'Chinese';
+  if (/[\u3040-\u30FF]/.test(s)) return 'Japanese';
+  if (/[\uAC00-\uD7AF]/.test(s)) return 'Korean';
+  if (/[\u0370-\u03FF]/.test(s)) return 'Greek';
+  if (/[\u10A0-\u10FF]/.test(s)) return 'Georgian';
+  if (/[\u0900-\u097F]/.test(s)) return 'Hindi';
+  if (/[А-Яа-яЁё]/.test(s)) {
+    if (/[әөүұқғһң]/i.test(s)) return 'Kazakh';
+    if (/[єіїґ]/i.test(s)) return 'Ukrainian';
+    return 'Russian';
+  }
+  const low = s.toLowerCase();
+  for (const [lang, cues] of LATIN_LANG_CUES) {
+    if (cues.some((cue) => low.includes(cue))) return lang;
+  }
+  return 'English';
+}
+
+function detectNonSong(track = {}) {
+  const rules = taxonomy.non_song_rules || {};
+  const maxSec = Number(rules.max_single_song_seconds || 1200);
+  const durMs = track.durationMs ?? parseDurationMs(track.duration);
+  const durSec = durMs ? Math.round(durMs / 1000) : null;
+  const title = String(track.title || '');
+  const artist = String(track.artist || '');
+  if (durSec && durSec > maxSec) return `long_video_${durSec}s_likely_liveset_or_mix`;
+  if (durSec && durSec > 720 && /\b20\d{2}$/.test(title.trim())) return `long_video_${durSec}s_year_mix_or_set`;
+  const combined = `${artist} ${title}`.toLowerCase();
+  for (const kw of rules.title_or_artist_keywords || []) {
+    if (combined.includes(String(kw).toLowerCase())) return `keyword:${kw}`;
+  }
+  return null;
+}
+
+function inferGenreFromText(track) {
+  const hay = `${track.title || ''} ${track.artist || ''} ${track.album || ''}`.toLowerCase();
+  if (/\b(?:instrumental|karaoke|piano cover)\b/.test(hay) && /\b(?:score|ost|theme|symphony|soundtrack)\b/.test(hay)) {
+    return 'Instrumental Score';
+  }
+  for (const [genre, kws] of GENRE_RULES) {
+    for (const kw of kws) {
+      if (kw.length <= 4) {
+        if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(hay)) return genre;
+      } else if (hay.includes(kw)) {
+        return genre;
+      }
+    }
+  }
+  return 'Pop';
+}
+
+function inferEmotionFromText(genre, title) {
+  const hay = `${genre} ${title || ''}`.toLowerCase();
+  for (const [emotion, kws] of EMOTION_KEYWORDS) {
+    if (kws.some((kw) => hay.includes(kw))) return emotion;
+  }
+  return 'Energetic';
+}
+
+function defaultCountryForLanguage(language) {
+  const map = {
+    Chinese: 'China', Korean: 'South Korea', Japanese: 'Japan', Russian: 'Russia', Ukrainian: 'Ukraine',
+    German: 'Germany', French: 'France', Turkish: 'Turkey', Italian: 'Italy', Greek: 'Greece',
+    Polish: 'Poland', Hebrew: 'Israel', Georgian: 'Georgia', Kazakh: 'Kazakhstan', Hindi: 'India',
+    Persian: 'Iran',
+  };
+  return map[language] || 'International';
+}
+
+function classifyTrack(track = {}) {
+  const nonSongReason = detectNonSong(track);
+  const text = `${track.title || ''} ${track.artist || ''}`;
+  const rawGenre = track.genre ? normalizeGenre(track.genre) : '';
+  const genre = rawGenre && rawGenre !== 'Unknown' ? rawGenre : inferGenreFromText(track);
+  const rawLang = String(track.language || '').trim();
+  const isInst = /\b(?:instrumental|symphony|quartet|orchestra)\b/i.test(text) || ['Instrumental Score', 'Classical', 'Instrumental'].includes(genre);
+  const inferredLang = detectScriptLanguage(text);
+  const language = rawLang && rawLang !== 'Unknown' ? rawLang : isInst && inferredLang === 'English' ? 'Instrumental' : inferredLang;
+  const rawEmotion = String(track.emotion || '').trim();
+  const emotion = rawEmotion && (taxonomy.valid_emotions || []).includes(rawEmotion) ? rawEmotion : inferEmotionFromText(genre, track.title);
+  const rawCountry = String(track.country || '').trim();
+  const country = rawCountry && rawCountry !== 'Unknown' && !isBroadCountry(rawCountry) ? rawCountry : defaultCountryForLanguage(language);
+  const confidence = track.genre && track.language ? 'high' : genre !== 'Pop' || language !== 'English' ? 'medium' : 'low';
+  const vibeFamily = vibeFamilyForGenre(genre);
+  return {
+    videoId: track.videoId || track.id || '',
+    genre,
+    emotion,
+    language,
+    country,
+    vibeFamily,
+    nonSongReason,
+    confidence,
+    reason: track.genre ? `Normalized existing tag (${genre}) · ${language} · ${emotion}` : `Inferred from title/artist/script clues (${genre} · ${language})`,
+  };
+}
+
+function expectedLanguagesForTitle(playlistTitle) {
+  const tokens = cleanAlnum(playlistTitle).split(' ');
+  for (const tok of tokens) {
+    if (REGIONAL_HINT_LANGUAGES.has(tok)) return REGIONAL_HINT_LANGUAGES.get(tok);
+  }
+  return null;
+}
+
+function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
+  const classified = [];
+  const classMap = new Map();
+  const nonSongs = [];
+  const duplicates = [];
+  const seenKeys = new Map();
+
+  for (const track of tracks) {
+    const vid = track.videoId || track.id || '';
+    const info = classifyTrack(track);
+    classified.push({ track, info });
+    classMap.set(vid, info);
+    if (info.nonSongReason) {
+      nonSongs.push({ videoId: vid, title: track.title, artist: track.artist || '', issue: info.nonSongReason });
+      continue;
+    }
+    const skey = track.isrc ? `isrc:${track.isrc}` : canonicalSongKey(track.artist, track.title);
+    if (skey && seenKeys.has(skey)) {
+      duplicates.push({ videoId: vid, duplicateOfVideoId: seenKeys.get(skey), title: track.title, artist: track.artist || '' });
+    } else if (skey) {
+      seenKeys.set(skey, vid);
+    }
+  }
+
+  const actionable = classified.filter(({ info }) => !info.nonSongReason);
+  const langCounts = new Map();
+  for (const { info } of actionable) {
+    if (info.language && info.language !== 'Instrumental' && info.language !== 'Unknown') {
+      langCounts.set(info.language, (langCounts.get(info.language) || 0) + 1);
+    }
+  }
+  const hintedLangs = expectedLanguagesForTitle(playlistTitle);
+  const nonInstTotal = [...langCounts.values()].reduce((a, b) => a + b, 0);
+  const sortedLangs = [...langCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const [domLang, domLangCount] = sortedLangs[0] || ['', 0];
+  const isRegional = Boolean(hintedLangs) || (domLang && domLang !== 'English' && nonInstTotal >= 4 && domLangCount / nonInstTotal >= 0.6);
+  const allowedLangs = new Set(hintedLangs || (isRegional ? [domLang] : []));
+  const languageMismatches = [];
+
+  if (isRegional && allowedLangs.size) {
+    for (const { track, info } of actionable) {
+      if (info.language && info.language !== 'Instrumental' && !allowedLangs.has(info.language)) {
+        languageMismatches.push({
+          videoId: track.videoId || track.id || '',
+          title: track.title,
+          artist: track.artist || '',
+          actualLanguage: info.language,
+          expectedLanguages: [...allowedLangs],
+        });
+      }
+    }
+  }
+
+  const familyCounts = new Map();
+  for (const { info } of actionable) {
+    if (!info.vibeFamily || info.vibeFamily === 'pop' || info.vibeFamily === 'unknown') continue;
+    familyCounts.set(info.vibeFamily, (familyCounts.get(info.vibeFamily) || 0) + 1);
+  }
+  const sortedFamilies = [...familyCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const [domFamily] = sortedFamilies[0] || ['', 0];
+  const incompatibleFamilies = new Set(
+    sortedFamilies
+      .filter(([fam]) => fam !== domFamily && !(domFamily === 'cinematic_classical' && fam === 'instrumental'))
+      .map(([fam]) => fam)
+  );
+
+  const vibeClashes = [];
+  if (!isRegional && domFamily && incompatibleFamilies.size && actionable.length >= 4) {
+    for (const { track, info } of actionable) {
+      if (incompatibleFamilies.has(info.vibeFamily)) {
+        const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
+        vibeClashes.push({
+          videoId: track.videoId || track.id || '',
+          title: track.title,
+          artist: track.artist || '',
+          genre: info.genre,
+          vibeFamily: info.vibeFamily,
+          dominantFamily: domFamily,
+          suggestedPlaylist: bucket?.name || info.genre,
+          issue: `${info.genre} (${info.vibeFamily}) clashes with dominant '${domFamily}' vibe`,
+        });
+      }
+    }
+  }
+
+  const bucketGroups = new Map();
+  const singletons = [];
+  for (const { track, info } of actionable) {
+    const vid = track.videoId || track.id || '';
+    const isDup = duplicates.some((d) => d.videoId === vid);
+    if (isDup) continue;
+    const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
+    if (bucket) {
+      if (!bucketGroups.has(bucket.slug)) bucketGroups.set(bucket.slug, { ...bucket, trackIds: [] });
+      bucketGroups.get(bucket.slug).trackIds.push(vid);
+    } else {
+      singletons.push(vid);
+    }
+  }
+
+  const recommendedSplits = [];
+  if (bucketGroups.size > 1 || vibeClashes.length > 0) {
+    for (const grp of bucketGroups.values()) {
+      if (grp.trackIds.length >= 2) {
+        recommendedSplits.push({
+          name: grp.name,
+          category: grp.category,
+          description: grp.description,
+          trackIds: grp.trackIds,
+          reason: `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated cleanly by vibe family.`,
+        });
+      }
+    }
+  }
+
+  const penalty = Math.min(100, nonSongs.length * 8 + languageMismatches.length * 6 + vibeClashes.length * 5 + duplicates.length * 4);
+  const totalIssues = nonSongs.length + languageMismatches.length + vibeClashes.length + duplicates.length;
+  return {
+    title: playlistTitle || 'Playlist',
+    totalTracks: tracks.length,
+    healthScore: Math.max(0, 100 - penalty),
+    summary: {
+      totalTracks: tracks.length,
+      cleanTracks: actionable.length - duplicates.length - vibeClashes.length - languageMismatches.length,
+      distinctVibeFamilies: sortedFamilies.length,
+      dominantVibeFamily: domFamily || (isRegional ? 'regional_language' : 'mixed'),
+      vibeClashesCount: vibeClashes.length,
+      languageMismatchesCount: languageMismatches.length,
+      nonSongsCount: nonSongs.length,
+      duplicatesCount: duplicates.length,
+      needsClean: totalIssues > 0,
+      needsSplit: recommendedSplits.length > 1,
+    },
+    vibeClashes,
+    languageMismatches,
+    nonSongs,
+    duplicates,
+    recommendedSplits,
+    isolatedCount: singletons.length,
+    tracks: [...classMap.values()],
+  };
+}
+
+function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '') {
+  const req = String(userRequest || '').toLowerCase();
+  const preferLang = /\b(?:language|country|region|separate\s+lang)\b/.test(req) || tracks.length >= 20;
+  const audit = auditPlaylist(tracks, playlistTitle);
+  const classById = new Map(audit.tracks.map((t) => [t.videoId, t]));
+  const duplicateIds = new Set(audit.duplicates.map((d) => d.videoId));
+  const reviewNotes = [
+    ...audit.nonSongs.map((n) => ({ videoId: n.videoId, reason: `Non-song quarantined (${n.issue}) — excluded from cohesive playlists.` })),
+    ...audit.duplicates.map((d) => ({ videoId: d.videoId, reason: `Duplicate of another upload (${d.duplicateOfVideoId}) — skipped to prevent repeats.` })),
+    ...audit.languageMismatches.map((l) => ({ videoId: l.videoId, reason: `Language mismatch: ${l.actualLanguage} inside expected ${l.expectedLanguages.join('/')}.` })),
+  ];
+
+  const vibeBuckets = new Map();
+  const langBuckets = new Map();
+  for (const track of tracks) {
+    const vid = track.videoId || track.id || '';
+    const info = classById.get(vid);
+    if (!info || info.nonSongReason || duplicateIds.has(vid)) continue;
+    const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
+    if (bucket) {
+      if (!vibeBuckets.has(bucket.slug)) vibeBuckets.set(bucket.slug, { ...bucket, trackIds: [] });
+      vibeBuckets.get(bucket.slug).trackIds.push(vid);
+    }
+    if (preferLang && info.language && !['English', 'Instrumental', 'Unknown'].includes(info.language)) {
+      const slug = `lang_${info.language.toLowerCase()}`;
+      if (!langBuckets.has(slug)) {
+        langBuckets.set(slug, {
+          name: `${info.language} Mix`,
+          category: 'language',
+          description: `Verified ${info.language} vocal tracks.`,
+          reason: `Grouped ${info.language} tracks separately so regional music stays cohesive.`,
+          confidence: 'medium',
+          trackIds: [],
+        });
+      }
+      langBuckets.get(slug).trackIds.push(vid);
+    }
+  }
+
+  const playlists = [];
+  const minCluster = tracks.length >= 25 ? 3 : 2;
+  for (const grp of [...vibeBuckets.values()].sort((a, b) => b.trackIds.length - a.trackIds.length)) {
+    if (grp.trackIds.length >= minCluster) {
+      playlists.push({
+        name: grp.name,
+        category: grp.category,
+        description: grp.description,
+        reason: `Cohesive ${grp.name} cluster (${grp.trackIds.length} tracks) separated by sonic vibe family.`,
+        confidence: 'high',
+        trackIds: grp.trackIds,
+      });
+    }
+  }
+  for (const grp of [...langBuckets.values()].sort((a, b) => b.trackIds.length - a.trackIds.length)) {
+    if (grp.trackIds.length >= 3) playlists.push(grp);
+  }
+
+  const groupedSet = new Set(playlists.flatMap((p) => p.trackIds));
+  for (const track of tracks) {
+    const vid = track.videoId || track.id || '';
+    const info = classById.get(vid);
+    if (info && !info.nonSongReason && !duplicateIds.has(vid) && !groupedSet.has(vid)) {
+      reviewNotes.push({
+        videoId: vid,
+        reason: `Kept unassigned as an isolated singleton (${info.genre}, ${info.language}) instead of forcing a vibe clash.`,
+      });
+    }
+  }
+
+  const capped = playlists.slice(0, 12);
+  return {
+    summary: `Built-in Smart Engine analyzed ${tracks.length} tracks: ${capped.length} cohesive playlist(s), ${audit.vibeClashes.length} vibe clash(es) flagged, ${audit.nonSongs.length} non-song(s) & ${audit.duplicates.length} duplicate(s) quarantined.`,
+    analyzed: tracks.length,
+    batchCount: 0,
+    engine: 'built-in-rules',
+    audit,
+    tracks: audit.tracks,
+    playlists: capped,
+    reviewNotes,
+  };
+}
+
+function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
+  const trackById = new Map(sourceTracks.map((t) => [t.videoId || t.id || '', t]));
+  const reviewNotes = [...(rawPlan.reviewNotes || [])];
+  const enrichedTracks = (rawPlan.tracks || []).map((t) => {
+    const src = trackById.get(t.videoId) || {};
+    const genre = normalizeGenre(t.genre);
+    const country = isBroadCountry(t.country) ? defaultCountryForLanguage(t.language) : t.country;
+    const ns = detectNonSong(src);
+    if (ns && !reviewNotes.some((r) => r.videoId === t.videoId)) {
+      reviewNotes.push({ videoId: t.videoId, reason: `Non-song quarantined (${ns}).` });
+    }
+    return { ...t, genre, country };
+  });
+
+  // Enforce vibe-family separation & deduplication inside every AI-suggested playlist
+  const cleanPlaylists = [];
+  for (const pl of rawPlan.playlists || []) {
+    const items = (pl.trackIds || []).map((id) => trackById.get(id)).filter(Boolean);
+    const plAudit = auditPlaylist(
+      items.map((item) => {
+        const tag = enrichedTracks.find((x) => x.videoId === (item.videoId || item.id));
+        return tag ? { ...item, ...tag } : item;
+      }),
+      pl.name
+    );
+    const dupSet = new Set(plAudit.duplicates.map((d) => d.videoId));
+    const nsSet = new Set(plAudit.nonSongs.map((n) => n.videoId));
+    const filteredIds = (pl.trackIds || []).filter((id) => !dupSet.has(id) && !nsSet.has(id));
+    if (!filteredIds.length) continue;
+
+    if (plAudit.vibeClashes.length > 0 && plAudit.recommendedSplits.length > 1) {
+      for (const split of plAudit.recommendedSplits) {
+        cleanPlaylists.push({
+          name: split.name,
+          category: split.category,
+          description: split.description,
+          reason: `Auto-split from '${pl.name}' to resolve ${plAudit.vibeClashes.length} vibe clash(es).`,
+          confidence: 'high',
+          trackIds: split.trackIds,
+        });
+      }
+      continue;
+    }
+    cleanPlaylists.push({ ...pl, trackIds: filteredIds });
+  }
+
+  const mergedAudit = auditPlaylist(
+    sourceTracks.map((item) => {
+      const tag = enrichedTracks.find((x) => x.videoId === (item.videoId || item.id));
+      return tag ? { ...item, ...tag } : item;
+    }),
+    playlistTitle
+  );
+  return {
+    ...rawPlan,
+    tracks: enrichedTracks,
+    playlists: cleanPlaylists.slice(0, 12),
+    reviewNotes,
+    audit: mergedAudit,
+  };
+}
+
+module.exports = {
+  taxonomy,
+  normalizeGenre,
+  isBroadCountry,
+  vibeFamilyForGenre,
+  cleanAlnum,
+  canonicalSongKey,
+  detectScriptLanguage,
+  detectNonSong,
+  classifyTrack,
+  auditPlaylist,
+  buildSmartPlaylistPlan,
+  validateAndEnrichPlan,
+};
