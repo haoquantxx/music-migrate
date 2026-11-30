@@ -283,8 +283,8 @@ function stemName(filename) {
 /**
  * Parse local CSV, JSON, or TSV/text playlist files into one or more neutral playlists.
  * Handles:
- *  - ytm_sorter JSON (`{ playlistName, tracks }`) or array JSON (`[tracks]`)
- *  - ytm_sorter CSVs (`playlists/csv/*.csv` and `sorted_tracks.csv` with `playlist` column)
+ *  - Playlist JSON (`{ playlistName, tracks }`) or array JSON (`[tracks]`)
+ *  - Multi-playlist CSVs (`playlists/csv/*.csv` and `sorted_tracks.csv` with `playlist` column)
  *  - Google Takeout `music library songs.csv` (`Video ID, Song Title, Album Title, Artist Name 1..19`)
  *  - Standard Spotify / Soundiiz / Exportify CSV (`Track Name, Artist Name(s), Album Name, Duration (ms), ISRC`)
  *  - Plain `Title - Artist` text lines

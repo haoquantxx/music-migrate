@@ -2,6 +2,9 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Node-Only Cleanup (Removed Python `ytm_sorter` Tooling)
+- **Cleanup · Removed local Python `ytm_sorter` folder and repository references ([.dockerignore](.dockerignore), [README.md](README.md), [docs/HANDOFF.md](docs/HANDOFF.md), [catalog-utils.js](catalog-utils.js))**: Consolidated on the zero-dependency Node/JavaScript stack ([smart-sorter.js](smart-sorter.js), [server.js](server.js), [catalog-utils.js](catalog-utils.js)), deleted the local untracked `ytm_sorter/` toolkit (keeping exported CSV/JSON playlists in `data/` intact), cleaned doc/Docker references, and closed tracking Issue `#11`.
+
 ## 2026-11-30 — Scoped Account CSS & Header Account Menu Cleanup
 - **Bugfix · Prevented `/auth.css` from shrinking `<main>` and forcing dark tokens onto `/app` and `/` ([auth.css](auth.css), [auth-ui.js](auth-ui.js), [auth.test.js](auth.test.js))**: Previously [auth-ui.js](auth-ui.js) dynamically injected [auth.css](auth.css) whenever `#mm-account-menu` existed (`/app` and `/`), and [auth.css](auth.css) defined unscoped `:root` dark palette variables (`--canvas: #07070d`, `--ink: #f7f7fb`) plus an unscoped `main { width: min(480px, calc(100% - 32px)); }` rule. That crushed `/app`'s desktop workspace `<main>` into a `448px` center column (causing the tile grid to overlap) and turned `--ink` white inside white service tiles. Scoped `:root`, `main`, `:focus-visible`, `.site-header`, `.brand`, `.header-nav`, and `.btn*` strictly to `body.mm-auth-page`, adapted `.mm-account*` borders/buttons for `.topbar` and `.hero-screen`, hid duplicate static `Sign in`/`Sign up` header links when `#mm-account-menu` renders in `.header-nav`, and added regression assertions in [auth.test.js](auth.test.js).
 

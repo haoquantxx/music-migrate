@@ -70,7 +70,6 @@ PR #5 also needs dashboard steps (do not skip these):
 5. There is no CI.
 6. The Dockerfile leaves out the sorter files.
 7. `server.js` and `app.js` are very large and should be split.
-8. `ytm_sorter` (Python) lives only on the owner's machine, not in the repo. If it is moved in, do not commit personal library data.
 
 ## Next steps, in order
 
@@ -80,7 +79,6 @@ PR #5 also needs dashboard steps (do not skip these):
 4. Unify client and server matching (use the server's score of 82).
 5. Lock down the Apple developer-token endpoint.
 6. Split the large `server.js` and `app.js` files.
-7. Move `ytm_sorter` into the repo without personal data.
 
 ## Spotify transfer (owner's library)
 
