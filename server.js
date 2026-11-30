@@ -2,7 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { getAIStatus, buildPlaylistPlan } = require('./ai-provider');
+const { getAIStatus, getOwnerAIConfig, buildPlaylistPlan } = require('./ai-provider');
 const { auditPlaylist, classifyTrack } = require('./smart-sorter');
 const { defaultStore: supabase, createSupabaseStore } = require('./supabase-store');
 const {
@@ -559,7 +559,7 @@ const server=http.createServer(async(req,res)=>{
       const qState=getSpotifyQuotaState(activeId);const retryAfter=qState.quotaResetAt>Date.now()?Math.ceil((qState.quotaResetAt-Date.now())/1000):0;
       return send(res,200,{ok:true,spotifyConfigured:Boolean(activeId),spotifyCustomClientId:Boolean(session.spotifyClientId),spotifyClientIdHint:maskClientId(activeId),spotifyQuotaRetryAfter:retryAfter,disconnected:activeId!==prevId});
     }
-    if(url.pathname==='/api/ai/status'&&req.method==='GET')return send(res,200,getAIStatus());
+    if(url.pathname==='/api/ai/status'&&req.method==='GET')return send(res,200,getAIStatus()); // query cannot select a provider or model
     if(url.pathname==='/api/apple/developer-token'&&req.method==='GET')return send(res,200,{developerToken:appleDeveloperToken(),storefront:appleConfig().storefront});
     if(url.pathname==='/auth/apple/connect'&&req.method==='POST'){
       requireProvider('apple');const input=await bodyJson(req);if(typeof input.musicUserToken!=='string'||input.musicUserToken.length<20||input.musicUserToken.length>10000)return send(res,400,{error:'Apple Music did not return a valid user token.'});session.tokens.apple={userToken:input.musicUserToken};try{const storefront=await appleApi(session,'/v1/me/storefront',{},true);session.accounts={...session.accounts,apple:'Connected Apple Music account',appleStorefront:storefront.data?.[0]?.id||appleConfig().storefront};}catch(error){delete session.tokens.apple;throw error;}return send(res,200,{ok:true,account:session.accounts.apple,storefront:session.accounts.appleStorefront});
@@ -680,7 +680,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,{ok:true,created,playlists:allWorkspace});
     }
     if(url.pathname==='/api/ai/suggest'&&req.method==='POST'){
-      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'Music playlist').slice(0,120);const mode=['smart','ai','auto'].includes(input.mode)?input.mode:'auto';const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title,{mode});const ai=getAIStatus();const isBuiltIn=plan.engine==='built-in-rules';return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:isBuiltIn?'Built-in Smart Engine':ai.provider,model:isBuiltIn?'taxonomy-v1':ai.model,sourcePlaylist:title});
+      const input=await bodyJson(req);const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(typeof input.request==='string'&&input.request.length>1000)return send(res,400,{error:'Keep the playlist request under 1,000 characters.'});const source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(!source.length)return send(res,400,{error:'This playlist has no available tracks to analyze.'});const title=String(input.title||'Music playlist').slice(0,120);const mode=['smart','ai','auto'].includes(input.mode)?input.mode:'auto';const plan=await buildPlaylistPlan(source,String(input.request||'').trim(),title,{mode});const isBuiltIn=plan.engine==='built-in-rules';return send(res,200,{...plan,sourceTracks:source,source:sourceProvider,provider:isBuiltIn?'Built-in Smart Engine':'Hybrid sorting',model:isBuiltIn?'taxonomy-v1':'guardrails',sourcePlaylist:title});
     }
     if(url.pathname==='/api/history'&&req.method==='GET'){
       const remote=await supabase.listTransfers(session.id);
@@ -797,6 +797,11 @@ if(require.main===module){
     void supabase.warmCache(persistentSpotifyCache,800);
     void supabase.loadQuotaStates(spotifyQuotaByClient);
   }
-  server.listen(PORT,HOST,()=>console.log(`migrate running at http://${HOST==='0.0.0.0'?'127.0.0.1':HOST}:${PORT}${supabase.getStatus().configured?` (Supabase: ${supabase.getStatus().host})`:''}`));
+  server.listen(PORT,HOST,()=>{
+    const ai=getOwnerAIConfig();
+    const aiNote=ai.configured?` · AI ${ai.id} (${ai.model})`:' · AI built-in Smart Rules';
+    console.log(`migrate running at http://${HOST==='0.0.0.0'?'127.0.0.1':HOST}:${PORT}${supabase.getStatus().configured?` (Supabase: ${supabase.getStatus().host})`:''}${aiNote}`);
+    if(!ai.configured)console.error(`[ai] ${ai.fallbackReason} Falling back to built-in Smart Rules.`);
+  });
 }
 module.exports={server,cleanSearchInputs,extractSpotifyUri,normalize,textSimilarity,score,scoreCandidate,parseImportedFiles,tracksToCsv,createSupabaseStore};

@@ -19,7 +19,7 @@ Instead of installing Express, Axios, or database SDKs (`node_modules`), `migrat
 flowchart LR
   User["Browser UI (index.html + app.js)"] -->|"HTTP JSON + Cookie (migrate_sid)"| Server["Node Server (server.js)"]
   Server --> Utils["catalog-utils.js (clean, score, CSV/JSON)"]
-  Server --> AI["ai-provider.js (OpenAI / Claude / Gemini)"]
+  Server --> AI["ai-provider.js (one owner-selected provider, or Smart Rules)"]
   Server --> Store["supabase-store.js (PostgREST client)"]
   Server --> LocalCache["spotify-search-cache.json (local fallback)"]
 
@@ -41,7 +41,7 @@ Each file has a single responsibility so students can read one module at a time:
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
 | [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |
 | [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with graceful local fallback | Node server |
-| [ai-provider.js](../ai-provider.js) | Hybrid AI + rule-based organizer validating LLM outputs against vibe & language rules | Node server |
+| [ai-provider.js](../ai-provider.js) | Owner-selected hybrid AI adapter (xAI Grok by default, plus other providers) with Smart Rules fallback. Public status does not name the vendor | Node server |
 | [supabase/schema.sql](../supabase/schema.sql) | Postgres tables, partial indexes, and Row Level Security setup | Supabase SQL |
 | [server.test.js](../server.test.js) | Unit & mock-server integration tests using Node's built-in `node:test` | Node CLI |
 
