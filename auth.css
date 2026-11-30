@@ -1,0 +1,225 @@
+/* Account pages and the corner account menu.
+   Visual direction matches the calm ink-and-canvas workspace.
+   Selectors are prefixed so they do not collide with styles.css. */
+
+:root {
+  color-scheme: light;
+  --mm-canvas: #f5f5f7;
+  --mm-surface: #ffffff;
+  --mm-ink: #1d1d1f;
+  --mm-muted: #6e6e73;
+  --mm-line: rgba(0, 0, 0, 0.1);
+  --mm-accent: #1d1d1f;
+  --mm-accent-ink: #ffffff;
+  --mm-soft: rgba(0, 0, 0, 0.05);
+  --mm-danger: #a32626;
+  --mm-danger-soft: #fdecec;
+  --mm-good: #146c43;
+  --mm-good-soft: #e5f6ec;
+  --mm-shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 18px 50px rgba(0, 0, 0, 0.08);
+  --mm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, "Helvetica Neue", "Noto Sans KR", "PingFang SC", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --mm-canvas: #1c1c1e;
+    --mm-surface: #2c2c2e;
+    --mm-ink: #f5f5f7;
+    --mm-muted: #aeaeb2;
+    --mm-line: rgba(255, 255, 255, 0.12);
+    --mm-accent: #f5f5f7;
+    --mm-accent-ink: #1c1c1e;
+    --mm-soft: rgba(255, 255, 255, 0.08);
+    --mm-danger: #ff9a9a;
+    --mm-danger-soft: rgba(196, 64, 64, 0.24);
+    --mm-good: #7ddea8;
+    --mm-good-soft: rgba(48, 168, 104, 0.2);
+    --mm-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.mm-auth-page {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--mm-canvas);
+  color: var(--mm-ink);
+  font-family: var(--mm-font);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.mm-auth-card {
+  width: min(440px, calc(100% - 32px));
+  margin: 32px auto;
+  padding: 32px 28px 24px;
+  background: var(--mm-surface);
+  border: 1px solid var(--mm-line);
+  border-radius: 24px;
+  box-shadow: var(--mm-shadow);
+}
+
+.mm-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+  color: var(--mm-ink);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.04em;
+  text-decoration: none;
+}
+
+.mm-brand-mark {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--mm-accent);
+  color: var(--mm-accent-ink);
+}
+
+.mm-auth-card h1 {
+  margin: 0 0 8px;
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+.mm-auth-card p,
+.mm-auth-note {
+  margin: 0 0 18px;
+  color: var(--mm-muted);
+}
+
+.mm-auth-form {
+  display: grid;
+  gap: 12px;
+}
+
+.mm-auth-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mm-muted);
+}
+
+.mm-auth-form input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mm-line);
+  background: var(--mm-canvas);
+  color: var(--mm-ink);
+  font: inherit;
+}
+
+.mm-auth-form input:focus-visible,
+.mm-auth-submit:focus-visible,
+.mm-account-button:focus-visible,
+.mm-auth-links a:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 2px;
+}
+
+.mm-auth-submit,
+.mm-account-button,
+.mm-account-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--mm-accent);
+  color: var(--mm-accent-ink);
+  font: 600 15px var(--mm-font);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mm-auth-submit[disabled] {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.mm-auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 14px;
+}
+
+.mm-auth-links a,
+.mm-auth-foot a {
+  color: var(--mm-ink);
+  font-weight: 600;
+}
+
+.mm-auth-message {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--mm-soft);
+  color: var(--mm-ink);
+}
+
+.mm-auth-message.is-error {
+  background: var(--mm-danger-soft);
+  color: var(--mm-danger);
+}
+
+.mm-auth-message.is-good {
+  background: var(--mm-good-soft);
+  color: var(--mm-good);
+}
+
+.mm-auth-foot {
+  margin: 22px 0 0;
+  font-size: 13px;
+  color: var(--mm-muted);
+}
+
+.mm-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mm-account-email {
+  max-width: 28vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mm-account-button.is-quiet,
+.mm-account-link.is-quiet {
+  min-height: 36px;
+  padding: 0 12px;
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  border: 1px solid var(--mm-line);
+  box-shadow: var(--mm-shadow);
+}
+
+#mm-account-menu {
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .mm-account-email { display: none; }
+  .mm-auth-card { padding: 24px 18px; }
+  .mm-auth-card h1 { font-size: 28px; }
+}

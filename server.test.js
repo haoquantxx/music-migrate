@@ -114,26 +114,26 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
     assert.equal(spUnauthorized.status, 401);
 
     const hist = await fetch(`${base}/api/history`, { headers: { Cookie: cookie } });
-    assert.equal(hist.status, 200);
-    assert.deepEqual(await hist.json(), { history: [] });
+    assert.equal(hist.status, 401);
+    assert.equal((await hist.json()).code, 'AUTH_REQUIRED');
 
     const rollbackMissing = await fetch(`${base}/api/transfer/rollback`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ txId: 'nonexistent' }),
     });
-    assert.equal(rollbackMissing.status, 404);
+    assert.equal(rollbackMissing.status, 401);
 
     const cpGet = await fetch(`${base}/api/checkpoints`, { headers: { Cookie: cookie } });
-    assert.equal(cpGet.status, 200);
-    assert.deepEqual(await cpGet.json(), { checkpoints: [] });
+    assert.equal(cpGet.status, 401);
+    assert.equal((await cpGet.json()).code, 'AUTH_REQUIRED');
 
     const cpBadDel = await fetch(`${base}/api/checkpoints/delete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({}),
     });
-    assert.equal(cpBadDel.status, 400);
+    assert.equal(cpBadDel.status, 401);
 
     assert.ok(body.includes('id="saved-checkpoints"'));
 
@@ -144,13 +144,14 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
     assert.equal(aiJson.builtInReady, true);
     assert.ok(body.includes('id="audit-playlist"'));
 
-    // Empty name + no existingPlaylistId rejected
+    // Anonymous migrate attempts are rejected before playlist validation.
     const badTransfer = await fetch(`${base}/api/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: '', uris: ['spotify:track:4uLU6hMCjMI75M1A2tKUQC'], destination: 'spotify' }),
     });
-    assert.equal(badTransfer.status, 400);
+    assert.equal(badTransfer.status, 401);
+    assert.equal((await badTransfer.json()).code, 'AUTH_REQUIRED');
 
     // Valid existingPlaylistId passes name check and reaches Spotify auth check (401 when disconnected)
     const resumeTransfer = await fetch(`${base}/api/transfer`, {

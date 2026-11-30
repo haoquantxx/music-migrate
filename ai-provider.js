@@ -76,13 +76,14 @@ const planSchema = {
   additionalProperties: false
 };
 
-function settings() {
+function settings(options = {}) {
   const provider = String(process.env.AI_PROVIDER || 'openai').trim().toLowerCase();
   const model = String(process.env.AI_MODEL || '').trim();
   const descriptor = PROVIDERS[provider];
   const configured = Boolean(descriptor?.key() && model);
   let preferences = '';
-  try { preferences = fs.readFileSync(preferencesPath, 'utf8').trim().slice(0, 8000); } catch {}
+  if (typeof options.preferences === 'string') preferences = options.preferences.trim().slice(0, 8000);
+  else { try { preferences = fs.readFileSync(preferencesPath, 'utf8').trim().slice(0, 8000); } catch {} }
   return {
     provider,
     model,
@@ -244,7 +245,7 @@ function validateBatchPlan(plan, tracks) {
 }
 
 async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', options={}) {
-  const config = settings();
+  const config = settings(options);
   if (!Array.isArray(tracks) || !tracks.length) throw new Error('Choose a playlist with tracks first.');
   const mode = options.mode || 'auto';
   if (mode === 'smart' || (!config.configured && mode !== 'ai')) {
@@ -304,4 +305,4 @@ async function buildPlaylistPlan(tracks, userRequest='', playlistTitle='', optio
   }, tracks, playlistTitle);
 }
 
-module.exports = { getAIStatus: () => settings().status, buildPlaylistPlan };
+module.exports = { getAIStatus: (options) => settings(options || {}).status, buildPlaylistPlan };

@@ -1,7 +1,22 @@
 const crypto = require('node:crypto');
+const { currentSession } = require('./request-context');
 
 function hashSessionId(sessionId) {
   return crypto.createHash('sha256').update(String(sessionId || '')).digest('hex').slice(0, 32);
+}
+
+function normalizeActor(user) {
+  if (!user) return null;
+  const id = String(user.id || user.userId || '').trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null;
+  return {
+    id,
+    accessToken: typeof user.accessToken === 'string' ? user.accessToken : '',
+  };
+}
+
+function actingUser(explicit) {
+  return normalizeActor(explicit) || normalizeActor(currentSession()?.user);
 }
 
 /**
@@ -19,9 +34,11 @@ function createSupabaseStore(options = {}) {
       options.serviceRoleKey !== undefined
         ? options.serviceRoleKey
         : process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const rawAnon = options.anonKey !== undefined ? options.anonKey : process.env.SUPABASE_ANON_KEY;
     const baseUrl = String(rawUrl || '').trim().replace(/\/+$/, '');
     const key = String(rawKey || '').trim();
-    return { baseUrl, key, configured: Boolean(baseUrl && key) };
+    const anonKey = String(rawAnon || '').trim();
+    return { baseUrl, key, anonKey, configured: Boolean(baseUrl && key) };
   }
 
   function warnOnce(label, error) {
@@ -31,17 +48,21 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function rest(pathname, fetchOpts = {}) {
-    const { baseUrl, key, configured } = getConfig();
+  async function rest(pathname, fetchOpts = {}, actor = null) {
+    const { baseUrl, key, anonKey, configured } = getConfig();
     if (!configured) return null;
+    const userToken = actor?.accessToken || '';
+    const useUser = Boolean(userToken && anonKey);
+    const apiKey = useUser ? anonKey : key;
+    if (!apiKey) return null;
     const url = `${baseUrl}/rest/v1/${pathname.replace(/^\/+/, '')}`;
-    const isJwtKey = key.split('.').length === 3;
+    const isJwtKey = apiKey.split('.').length === 3;
     const response = await fetch(url, {
       ...fetchOpts,
       signal: AbortSignal.timeout(6000),
       headers: {
-        apikey: key,
-        ...(isJwtKey ? { Authorization: `Bearer ${key}` } : {}),
+        apikey: apiKey,
+        ...(useUser ? { Authorization: `Bearer ${userToken}` } : isJwtKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         ...(fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
         ...fetchOpts.headers,
       },
@@ -128,8 +149,9 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function recordTransfer(sessionId, tx) {
+  async function recordTransfer(sessionId, tx, user) {
     if (!getConfig().configured || !sessionId || !tx?.txId) return false;
+    const actor = actingUser(user);
     try {
       await rest('transfer_history?on_conflict=tx_id', {
         method: 'POST',
@@ -137,6 +159,7 @@ function createSupabaseStore(options = {}) {
         body: JSON.stringify({
           tx_id: tx.txId,
           session_id: hashSessionId(sessionId),
+          ...(actor ? { user_id: actor.id } : {}),
           destination: tx.destination,
           action: tx.action,
           playlist_id: tx.playlistId || null,
@@ -148,7 +171,7 @@ function createSupabaseStore(options = {}) {
           rolled_back: Boolean(tx.rolledBack),
           created_at: tx.timestamp || new Date().toISOString(),
         }),
-      });
+      }, actor);
       return true;
     } catch (error) {
       warnOnce('recordTransfer', error);
@@ -156,12 +179,18 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function listTransfers(sessionId, limit = 100) {
+  async function listTransfers(sessionId, limit = 100, user) {
     if (!getConfig().configured || !sessionId) return null;
+    const actor = actingUser(user);
     try {
       const sid = hashSessionId(sessionId);
+      const scope = actor
+        ? `user_id=eq.${encodeURIComponent(actor.id)}`
+        : `session_id=eq.${encodeURIComponent(sid)}`;
       const rows = await rest(
-        `transfer_history?session_id=eq.${encodeURIComponent(sid)}&order=created_at.desc&limit=${Number(limit) || 100}`
+        `transfer_history?${scope}&order=created_at.desc&limit=${Number(limit) || 100}`,
+        {},
+        actor
       );
       if (!Array.isArray(rows)) return null;
       return rows.map((r) => ({
@@ -183,12 +212,18 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function findTransfer(txId, sessionId) {
+  async function findTransfer(txId, sessionId, user) {
     if (!getConfig().configured || !txId || !sessionId) return null;
+    const actor = actingUser(user);
     try {
       const sid = hashSessionId(sessionId);
+      const scope = actor
+        ? `user_id=eq.${encodeURIComponent(actor.id)}`
+        : `session_id=eq.${encodeURIComponent(sid)}`;
       const rows = await rest(
-        `transfer_history?tx_id=eq.${encodeURIComponent(txId)}&session_id=eq.${encodeURIComponent(sid)}&limit=1`
+        `transfer_history?tx_id=eq.${encodeURIComponent(txId)}&${scope}&limit=1`,
+        {},
+        actor
       );
       const r = rows?.[0];
       if (!r) return null;
@@ -211,17 +246,22 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function markRolledBack(txId, sessionId) {
+  async function markRolledBack(txId, sessionId, user) {
     if (!getConfig().configured || !txId || !sessionId) return false;
+    const actor = actingUser(user);
     try {
       const sid = hashSessionId(sessionId);
+      const scope = actor
+        ? `user_id=eq.${encodeURIComponent(actor.id)}`
+        : `session_id=eq.${encodeURIComponent(sid)}`;
       await rest(
-        `transfer_history?tx_id=eq.${encodeURIComponent(txId)}&session_id=eq.${encodeURIComponent(sid)}`,
+        `transfer_history?tx_id=eq.${encodeURIComponent(txId)}&${scope}`,
         {
           method: 'PATCH',
           headers: { Prefer: 'return=minimal' },
           body: JSON.stringify({ rolled_back: true }),
-        }
+        },
+        actor
       );
       return true;
     } catch (error) {
@@ -272,11 +312,13 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function saveCheckpoint(sessionId, checkpoint) {
+  async function saveCheckpoint(sessionId, checkpoint, user) {
     if (!getConfig().configured || !sessionId || !checkpoint?.playlistId) return false;
+    const actor = actingUser(user);
     const sid = hashSessionId(sessionId);
+    const scope = actor?.id || sid;
     const rawKey = checkpoint.checkpointKey || `${checkpoint.destination}:${checkpoint.source}:${checkpoint.playlistId}`;
-    const ckKey = rawKey.startsWith(`${sid}:`) ? rawKey : `${sid}:${rawKey}`;
+    const ckKey = rawKey.startsWith(`${scope}:`) ? rawKey : `${scope}:${rawKey}`;
     try {
       await rest('migration_checkpoints?on_conflict=checkpoint_key', {
         method: 'POST',
@@ -284,6 +326,7 @@ function createSupabaseStore(options = {}) {
         body: JSON.stringify({
           checkpoint_key: ckKey,
           session_id: sid,
+          ...(actor ? { user_id: actor.id } : {}),
           source: checkpoint.source,
           playlist_id: checkpoint.playlistId,
           playlist_title: checkpoint.title || '',
@@ -293,7 +336,7 @@ function createSupabaseStore(options = {}) {
           stopped_at: checkpoint.stoppedAtIndex || 0,
           updated_at: new Date().toISOString(),
         }),
-      });
+      }, actor);
       return true;
     } catch (error) {
       warnOnce('saveCheckpoint', error);
@@ -301,17 +344,24 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function listCheckpoints(sessionId, limit = 20) {
+  async function listCheckpoints(sessionId, limit = 20, user) {
     if (!getConfig().configured || !sessionId) return null;
+    const actor = actingUser(user);
     try {
       const sid = hashSessionId(sessionId);
+      const scopeId = actor?.id || sid;
+      const scope = actor
+        ? `user_id=eq.${encodeURIComponent(actor.id)}`
+        : `session_id=eq.${encodeURIComponent(sid)}`;
       const rows = await rest(
-        `migration_checkpoints?session_id=eq.${encodeURIComponent(sid)}&order=updated_at.desc&limit=${Number(limit) || 20}`
+        `migration_checkpoints?${scope}&order=updated_at.desc&limit=${Number(limit) || 20}`,
+        {},
+        actor
       );
       if (!Array.isArray(rows)) return null;
       return rows.map((r) => ({
-        checkpointKey: String(r.checkpoint_key || '').startsWith(`${sid}:`)
-          ? String(r.checkpoint_key).slice(sid.length + 1)
+        checkpointKey: String(r.checkpoint_key || '').startsWith(`${scopeId}:`)
+          ? String(r.checkpoint_key).slice(scopeId.length + 1)
           : r.checkpoint_key,
         source: r.source,
         playlistId: r.playlist_id,
@@ -331,22 +381,176 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function deleteCheckpoint(checkpointKey, sessionId) {
+  async function deleteCheckpoint(checkpointKey, sessionId, user) {
     if (!getConfig().configured || !checkpointKey || !sessionId) return false;
+    const actor = actingUser(user);
     try {
       const sid = hashSessionId(sessionId);
-      const fullKey = String(checkpointKey).startsWith(`${sid}:`) ? checkpointKey : `${sid}:${checkpointKey}`;
+      const scopeId = actor?.id || sid;
+      const fullKey = String(checkpointKey).startsWith(`${scopeId}:`) ? checkpointKey : `${scopeId}:${checkpointKey}`;
+      const scope = actor
+        ? `user_id=eq.${encodeURIComponent(actor.id)}`
+        : `session_id=eq.${encodeURIComponent(sid)}`;
       await rest(
-        `migration_checkpoints?checkpoint_key=eq.${encodeURIComponent(fullKey)}&session_id=eq.${encodeURIComponent(sid)}`,
+        `migration_checkpoints?checkpoint_key=eq.${encodeURIComponent(fullKey)}&${scope}`,
         {
           method: 'DELETE',
           headers: { Prefer: 'return=minimal' },
-        }
+        },
+        actor
       );
       return true;
     } catch (error) {
       warnOnce('deleteCheckpoint', error);
       return false;
+    }
+  }
+
+  async function savePlaylist(user, playlist) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor || !playlist?.id) return false;
+    try {
+      await rest('user_playlists?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          id: String(playlist.id).slice(0, 80),
+          user_id: actor.id,
+          source: String(playlist.source || 'file').slice(0, 40),
+          title: String(playlist.title || 'Playlist').slice(0, 200),
+          tracks: Array.isArray(playlist.tracks) ? playlist.tracks.slice(0, 2000) : [],
+          updated_at: new Date().toISOString(),
+        }),
+      }, actor);
+      return true;
+    } catch (error) {
+      warnOnce('savePlaylist', error);
+      return false;
+    }
+  }
+
+  async function listPlaylists(user, limit = 100) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor) return null;
+    try {
+      const rows = await rest(
+        `user_playlists?user_id=eq.${encodeURIComponent(actor.id)}&select=id,source,title,tracks&order=updated_at.desc&limit=${Number(limit) || 100}`,
+        {},
+        actor
+      );
+      if (!Array.isArray(rows)) return null;
+      return rows.map((row) => ({
+        id: row.id,
+        source: row.source,
+        title: row.title,
+        tracks: Array.isArray(row.tracks) ? row.tracks : [],
+      }));
+    } catch (error) {
+      warnOnce('listPlaylists', error);
+      return null;
+    }
+  }
+
+  async function saveSortResult(user, result) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor || !result?.kind) return false;
+    try {
+      await rest('sort_results', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          id: result.id || crypto.randomBytes(9).toString('base64url'),
+          user_id: actor.id,
+          source: String(result.source || '').slice(0, 40),
+          playlist_id: result.playlistId ? String(result.playlistId).slice(0, 200) : null,
+          playlist_title: String(result.playlistTitle || '').slice(0, 200),
+          kind: String(result.kind).slice(0, 24),
+          payload: result.payload && typeof result.payload === 'object' ? result.payload : {},
+        }),
+      }, actor);
+      return true;
+    } catch (error) {
+      warnOnce('saveSortResult', error);
+      return false;
+    }
+  }
+
+  async function getPreferences(user) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor) return '';
+    try {
+      const rows = await rest(
+        `user_preferences?user_id=eq.${encodeURIComponent(actor.id)}&select=preferences&limit=1`,
+        {},
+        actor
+      );
+      return String(rows?.[0]?.preferences || '');
+    } catch (error) {
+      warnOnce('getPreferences', error);
+      return '';
+    }
+  }
+
+  async function savePreferences(user, text) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor) return false;
+    try {
+      await rest('user_preferences?on_conflict=user_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          user_id: actor.id,
+          preferences: String(text || '').slice(0, 8000),
+          updated_at: new Date().toISOString(),
+        }),
+      }, actor);
+      return true;
+    } catch (error) {
+      warnOnce('savePreferences', error);
+      return false;
+    }
+  }
+
+  async function saveServiceLink(user, link) {
+    const actor = actingUser(user);
+    const provider = link?.provider === 'google' ? 'youtube' : link?.provider;
+    if (!getConfig().configured || !actor || !['spotify', 'youtube', 'apple'].includes(provider)) return false;
+    try {
+      await rest('user_service_links?on_conflict=user_id,provider', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          user_id: actor.id,
+          provider,
+          account_label: String(link.accountLabel || '').slice(0, 200),
+          external_id: String(link.externalId || '').slice(0, 120),
+          updated_at: new Date().toISOString(),
+        }),
+      }, actor);
+      return true;
+    } catch (error) {
+      warnOnce('saveServiceLink', error);
+      return false;
+    }
+  }
+
+  async function listServiceLinks(user) {
+    const actor = actingUser(user);
+    if (!getConfig().configured || !actor) return {};
+    try {
+      const rows = await rest(
+        `user_service_links?user_id=eq.${encodeURIComponent(actor.id)}&select=provider,account_label`,
+        {},
+        actor
+      );
+      const out = {};
+      for (const row of rows || []) {
+        if (row?.provider) out[row.provider] = row.account_label || row.provider;
+      }
+      return out;
+    } catch (error) {
+      warnOnce('listServiceLinks', error);
+      return {};
     }
   }
 
@@ -364,6 +568,13 @@ function createSupabaseStore(options = {}) {
     saveCheckpoint,
     listCheckpoints,
     deleteCheckpoint,
+    savePlaylist,
+    listPlaylists,
+    saveSortResult,
+    getPreferences,
+    savePreferences,
+    saveServiceLink,
+    listServiceLinks,
   };
 }
 

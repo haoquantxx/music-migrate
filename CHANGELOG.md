@@ -2,6 +2,14 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Email accounts and per-user libraries
+
+- **Feature · Sign up and sign in**: Added [auth.js](auth.js) so the public site can create and restore a Supabase Auth email/password session without a new npm package. Sign-up supports confirmation email, plus sign-in, sign-out, forgot/reset password, and refresh. Sessions live in `HttpOnly; Secure; SameSite=Lax` cookies (`mm_at`, `mm_rt`). Pages are [auth.html](auth.html), [auth.css](auth.css), and [auth-ui.js](auth-ui.js).
+- **Why**: The server previously kept one shared memory session. On a public site that mixed people’s playlists, history, and the owner’s sorting notes.
+- **Data scope**: `user_id` plus `auth.uid()` policies now cover playlists, sort results, transfer history, checkpoints, preferences, and connected-service labels. `track_match_cache` and `spotify_quota_states` stay shared. OAuth tokens stay in server memory. See [supabase/schema.sql](supabase/schema.sql) and [supabase/migrations/20261130120000_user_accounts.sql](supabase/migrations/20261130120000_user_accounts.sql).
+- **Protection**: Auth routes are rate-limited, passwords must be at least 8 characters, failures do not say whether an email is registered, and cookie-authenticated POSTs require `X-CSRF-Token`. Guest import and sorting still work in memory. Saving and migrating ask the person to sign up.
+- **Files**: [auth.js](auth.js), [request-context.js](request-context.js), [supabase-store.js](supabase-store.js), [server.js](server.js), [auth.test.js](auth.test.js), [docs/03-database.md](docs/03-database.md), [.env.example](.env.example).
+
 ## 2026-11-30 — Smart Music Sorting, Vibe-Clash Auditor & Mixed-Playlist Split Engine
 - **Bugfix · Dead organizer button without LLM keys & unchecked mixed catch-all playlists**: Previously `#generate-suggestions` stayed permanently disabled unless `.env` contained an external AI API key, and LLM batches had no automated post-check against dumping incompatible genres into one playlist (such as mixing Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae, Electro-Swing + Film Scores + Trap, Hardstyle inside Techno, or Tropical House inside Electropop).
 - **Feature · Built-in zero-key Smart Sorter & Universal Taxonomy ([smart-sorter.js](smart-sorter.js), [taxonomy.json](taxonomy.json))**: Ported canonical genre anti-decoration normalization, Unicode/orthography vocal-language detection (Kazakh vs Ukrainian vs Russian, CJK, Arabic/Persian, Hebrew, Latin cues), apostrophe/edition duplicate collapse (`canonicalSongKey`), and non-song DJ-set/video quarantine cleanly into zero-dependency Node.js.

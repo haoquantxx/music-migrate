@@ -1,0 +1,292 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const { setFetchForTests, GENERIC_SIGNIN, GENERIC_SIGNUP, GENERIC_FORGOT } = require('./auth');
+const { server, createSupabaseStore } = require('./server');
+
+const USER_A = '11111111-1111-4111-8111-111111111111';
+const USER_B = '22222222-2222-4222-8222-222222222222';
+
+function storeCookies(jar, response) {
+  const rows = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+  for (const row of rows) {
+    const pair = row.split(';')[0];
+    const eq = pair.indexOf('=');
+    const name = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    if (!value) delete jar[name];
+    else jar[name] = value;
+  }
+  return rows;
+}
+
+function cookieHeader(jar) {
+  return Object.entries(jar).map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+test('schema scopes user data with auth.uid() and leaves the match cache global', () => {
+  const schema = fs.readFileSync(`${__dirname}/supabase/schema.sql`, 'utf8');
+  const migration = fs.readFileSync(`${__dirname}/supabase/migrations/20261130120000_user_accounts.sql`, 'utf8');
+  for (const table of ['transfer_history', 'migration_checkpoints', 'user_playlists', 'sort_results', 'user_preferences', 'user_service_links']) {
+    assert.match(schema, new RegExp(`create policy ${table}_select_own`));
+    assert.match(schema, new RegExp(`${table}[\\s\\S]*auth\\.uid\\(\\)\\) = user_id`));
+  }
+  assert.match(schema, /revoke all on table public\.track_match_cache from anon, authenticated/);
+  assert.doesNotMatch(schema, /track_match_cache_select/);
+  assert.doesNotMatch(schema, /access_token|refresh_token/);
+  assert.match(migration, /add column if not exists user_id/);
+  assert.match(migration, /user_playlists/);
+});
+
+test('signup, signin, anonymous rejection, and cookie session', async () => {
+  const previous = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+    SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  };
+  process.env.SUPABASE_URL = 'http://127.0.0.1:9';
+  process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
+  delete process.env.SUPABASE_SECRET_KEY;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  const calls = [];
+  setFetchForTests(async (url, options = {}) => {
+    const href = String(url);
+    const body = options.body ? JSON.parse(options.body) : {};
+    calls.push({ href, method: options.method || 'GET', body, authorization: options.headers?.Authorization || '' });
+    const json = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
+    if (href.includes('/auth/v1/signup')) {
+      if (body.email === 'exists@example.com') return json(422, { error_code: 'user_already_exists', msg: 'User already registered' });
+      return json(200, { id: USER_A, email: body.email, confirmation_sent_at: '2026-11-30T00:00:00Z' });
+    }
+    if (href.includes('grant_type=password')) {
+      if (body.password === 'correct-password') {
+        return json(200, {
+          access_token: 'aaa.bbb.ccc',
+          refresh_token: 'refresh-1',
+          expires_in: 3600,
+          token_type: 'bearer',
+          user: { id: USER_B, email: body.email },
+        });
+      }
+      if (body.email === 'unconfirmed@example.com') return json(400, { error: 'email_not_confirmed', error_description: 'Email not confirmed' });
+      return json(400, { error: 'invalid_grant', error_description: 'Invalid login credentials' });
+    }
+    if (href.endsWith('/auth/v1/user') && (options.method || 'GET') === 'GET') {
+      if (options.headers?.Authorization === 'Bearer aaa.bbb.ccc') return json(200, { id: USER_B, email: 'listener@example.com' });
+      return json(401, { message: 'invalid' });
+    }
+    if (href.includes('/auth/v1/logout')) return json(204, {});
+    if (href.includes('/auth/v1/recover')) return json(200, {});
+    return json(500, { message: 'unexpected' });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const jar = {};
+  try {
+    const anonymousHistory = await fetch(`${base}/api/history`);
+    assert.equal(anonymousHistory.status, 401);
+    assert.equal((await anonymousHistory.json()).code, 'AUTH_REQUIRED');
+
+    const session = await fetch(`${base}/api/auth/session`);
+    assert.equal(session.status, 200);
+    storeCookies(jar, session);
+    const sessionJson = await session.json();
+    assert.equal(sessionJson.user, null);
+    assert.equal(sessionJson.csrfToken, jar.mm_csrf);
+    const csrfHeaders = { 'Content-Type': 'application/json', 'X-CSRF-Token': jar.mm_csrf, Cookie: cookieHeader(jar) };
+
+    const short = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'listener@example.com', password: 'short' }),
+    });
+    assert.equal(short.status, 400);
+    assert.match((await short.json()).error, /8 characters/);
+    assert.equal(calls.filter((call) => call.href.includes('/signup')).length, 0);
+
+    const noCsrf = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(jar) },
+      body: JSON.stringify({ email: 'listener@example.com', password: 'correct-password' }),
+    });
+    assert.equal(noCsrf.status, 403);
+    assert.equal((await noCsrf.json()).code, 'CSRF');
+
+    const created = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'listener@example.com', password: 'correct-password' }),
+    });
+    assert.equal(created.status, 200);
+    const createdJson = await created.json();
+    assert.equal(createdJson.confirmationRequired, true);
+    assert.equal(createdJson.message, GENERIC_SIGNUP);
+    assert.equal(createdJson.access_token, undefined);
+
+    const exists = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'exists@example.com', password: 'correct-password' }),
+    });
+    assert.equal(exists.status, 200);
+    assert.equal((await exists.json()).message, createdJson.message);
+
+    const wrong = await fetch(`${base}/api/auth/signin`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'missing@example.com', password: 'wrong-password' }),
+    });
+    const unconfirmed = await fetch(`${base}/api/auth/signin`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'unconfirmed@example.com', password: 'wrong-password' }),
+    });
+    assert.equal(wrong.status, 401);
+    assert.equal(unconfirmed.status, 401);
+    assert.equal((await wrong.json()).error, GENERIC_SIGNIN);
+    assert.equal((await unconfirmed.json()).error, GENERIC_SIGNIN);
+
+    const signedIn = await fetch(`${base}/api/auth/signin`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: 'listener@example.com', password: 'correct-password' }),
+    });
+    assert.equal(signedIn.status, 200);
+    const signedJson = await signedIn.json();
+    const rows = storeCookies(jar, signedIn);
+    assert.equal(signedJson.user.email, 'listener@example.com');
+    assert.equal(JSON.stringify(signedJson).includes('aaa.bbb.ccc'), false);
+    assert.equal(JSON.stringify(signedJson).includes('refresh-1'), false);
+    const access = rows.find((row) => row.startsWith('mm_at='));
+    const refresh = rows.find((row) => row.startsWith('mm_rt='));
+    const csrf = rows.find((row) => row.startsWith('mm_csrf='));
+    assert.match(access, /HttpOnly/);
+    assert.match(access, /Secure/);
+    assert.match(access, /SameSite=Lax/);
+    assert.match(refresh, /HttpOnly/);
+    assert.match(refresh, /Secure/);
+    assert.match(csrf, /Secure/);
+    assert.doesNotMatch(csrf, /HttpOnly/);
+
+    const authed = { Cookie: cookieHeader(jar) };
+    const history = await fetch(`${base}/api/history`, { headers: authed });
+    assert.equal(history.status, 200);
+    assert.deepEqual(await history.json(), { history: [] });
+
+    const transfer = await fetch(`${base}/api/transfer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(jar) },
+      body: JSON.stringify({ name: 'Mine', uris: ['spotify:track:4uLU6hMCjMI75M1A2tKUQC'], destination: 'spotify' }),
+    });
+    assert.equal(transfer.status, 403);
+    assert.equal((await transfer.json()).code, 'CSRF');
+
+    const forgot = await fetch(`${base}/api/auth/forgot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': jar.mm_csrf, Cookie: cookieHeader(jar) },
+      body: JSON.stringify({ email: 'listener@example.com' }),
+    });
+    assert.equal(forgot.status, 200);
+    assert.equal((await forgot.json()).message, GENERIC_FORGOT);
+
+    const page = await fetch(`${base}/auth.html`);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /mm-auth-root/);
+    assert.match(html, /auth-ui\.js/);
+    const ui = await fetch(`${base}/auth-ui.js`);
+    assert.equal(ui.status, 200);
+    assert.match(await ui.text(), /\/api\/auth\/signin/);
+    assert.equal((await fetch(`${base}/auth.js`)).status, 404);
+
+    let blocked = null;
+    for (let i = 0; i < 12; i += 1) {
+      blocked = await fetch(`${base}/api/auth/signin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': jar.mm_csrf, Cookie: cookieHeader(jar) },
+        body: JSON.stringify({ email: 'listener@example.com', password: 'wrong-password' }),
+      });
+      if (blocked.status === 429) break;
+    }
+    assert.equal(blocked.status, 429);
+    assert.equal((await blocked.json()).code, 'RATE_LIMIT');
+  } finally {
+    setFetchForTests(null);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('user isolation filters transfer history and preferences by user_id', async () => {
+  const tables = { transfer_history: [], preferences: new Map() };
+  const seenAuth = [];
+  const mockDb = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const raw = await new Promise((resolve) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => resolve(body));
+    });
+    const body = raw ? JSON.parse(raw) : null;
+    seenAuth.push({ apikey: req.headers.apikey, authorization: req.headers.authorization || '' });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/rest/v1/transfer_history') {
+      if (req.method === 'POST') {
+        tables.transfer_history.push(body);
+        return res.end('[]');
+      }
+      const userFilter = url.searchParams.get('user_id')?.slice(3);
+      const rows = tables.transfer_history.filter((row) => !userFilter || row.user_id === userFilter);
+      return res.end(JSON.stringify(rows));
+    }
+    if (url.pathname === '/rest/v1/user_preferences') {
+      if (req.method === 'POST') {
+        tables.preferences.set(body.user_id, body.preferences);
+        return res.end('[]');
+      }
+      const userFilter = url.searchParams.get('user_id')?.slice(3);
+      const text = tables.preferences.get(userFilter);
+      return res.end(JSON.stringify(text === undefined ? [] : [{ preferences: text }]));
+    }
+    return res.end('[]');
+  });
+  await new Promise((resolve) => mockDb.listen(0, '127.0.0.1', resolve));
+  try {
+    const store = createSupabaseStore({
+      url: `http://127.0.0.1:${mockDb.address().port}`,
+      serviceRoleKey: 'sb_secret_test',
+      anonKey: 'sb_publishable_test',
+    });
+    const tx = (name) => ({
+      txId: `tx_${name}`,
+      destination: 'spotify',
+      action: 'created',
+      playlistId: `pl_${name}`,
+      playlistName: name,
+      addedUris: [],
+      addedCount: 1,
+      skippedExisting: 0,
+    });
+    assert.equal(await store.recordTransfer('shared-session', tx('Ada'), { id: USER_A, accessToken: 'token-a' }), true);
+    assert.equal(await store.recordTransfer('shared-session', tx('Bea'), { id: USER_B }), true);
+    const ada = await store.listTransfers('shared-session', 20, { id: USER_A });
+    const bea = await store.listTransfers('shared-session', 20, { id: USER_B });
+    assert.deepEqual(ada.map((row) => row.playlistName), ['Ada']);
+    assert.deepEqual(bea.map((row) => row.playlistName), ['Bea']);
+    assert.equal(seenAuth[0].apikey, 'sb_publishable_test');
+    assert.equal(seenAuth[0].authorization, 'Bearer token-a');
+    assert.equal(seenAuth[1].apikey, 'sb_secret_test');
+    assert.equal(await store.savePreferences({ id: USER_A }, 'Keep bossa nova separate.'), true);
+    assert.equal(await store.getPreferences({ id: USER_A }), 'Keep bossa nova separate.');
+    assert.equal(await store.getPreferences({ id: USER_B }), '');
+  } finally {
+    await new Promise((resolve) => mockDb.close(resolve));
+  }
+});

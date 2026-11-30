@@ -9,7 +9,7 @@
 <body>
   <aside class="rail"><a class="brand" href="#" aria-label="migrate home"><span class="brand-mark">m</span><span>migrate</span></a><nav aria-label="Main navigation"><a class="nav-item active" href="#transfer"><span>↗</span> Transfer</a><a class="nav-item" href="#organizer"><span>✦</span> Smart sorter</a><a class="nav-item" href="#connections"><span>◉</span> Connections</a></nav><div class="rail-bottom"><div class="avatar">♪</div><div><b>Music mover</b><small>Sort &amp; migrate</small></div></div></aside>
   <main id="transfer">
-    <header class="topbar"><div class="breadcrumbs">Workspace <span>/</span> <b>Transfer music</b></div><div class="top-actions"><span class="help">Private by default</span><div class="avatar small">♪</div></div></header>
+    <header class="topbar"><div class="breadcrumbs">Workspace <span>/</span> <b>Transfer music</b></div><div class="top-actions"><span class="help">Private by default</span><div id="mm-account-menu"></div><div class="avatar small">♪</div></div></header>
     <section class="intro"><div><div class="eyebrow"><span class="pulse"></span> YOUR MUSIC, IN SYNC</div><h1>Take your music<br><em>with you.</em></h1><p>Bring playlists from YouTube Music to Spotify. Review every match before adding anything to your library.</p></div><div class="intro-art" aria-hidden="true"><div class="art-disc disc-one"></div><div class="art-disc disc-two"></div><span class="music-note">♪</span><span class="sparkle">✳</span></div></section>
     <div class="prototype-banner"><span>✦</span> Local MVP · Account tokens stay in server memory. <span id="db-status-note">Database: local cache</span></div>
     <div class="consent-row"><label><input id="policy-consent" type="checkbox"> I agree to the <a href="/terms.html" target="_blank">Terms</a> and have read the <a href="/privacy.html" target="_blank">Privacy Policy</a>.</label><small>Required before connecting an account</small></div>
@@ -47,5 +47,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <dialog id="match-dialog"><button class="dialog-close" aria-label="Close">×</button><div class="dialog-icon">♫</div><div class="step-label"><span>03</span> REVIEW BEFORE TRANSFER</div><h2 id="match-title">Track matches</h2><p id="match-summary">Choose which matches to add. Only selected tracks will be copied.</p><label class="name-label" for="target-name">NEW PLAYLIST NAME</label><input class="target-name" id="target-name" maxlength="100" value="" placeholder="Playlist name"><div class="match-list" id="match-list"></div><div class="match-actions"><span id="match-count">0 tracks selected</span><button class="primary-btn" id="create-playlist">Create private playlist <span>→</span></button></div><div class="transfer-success" id="transfer-success" hidden></div></dialog>
   <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js"></script><script src="app.js"></script>
+  <script src="/auth-ui.js" defer></script>
 </body>
 </html>

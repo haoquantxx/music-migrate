@@ -20,6 +20,7 @@ flowchart LR
   User["Browser UI (index.html + app.js)"] -->|"HTTP JSON + Cookie (migrate_sid)"| Server["Node Server (server.js)"]
   Server --> Utils["catalog-utils.js (clean, score, CSV/JSON)"]
   Server --> AI["ai-provider.js (OpenAI / Claude / Gemini)"]
+  Server --> Auth["auth.js (Supabase Auth REST + cookies)"]
   Server --> Store["supabase-store.js (PostgREST client)"]
   Server --> LocalCache["spotify-search-cache.json (local fallback)"]
 
@@ -40,7 +41,9 @@ Each file has a single responsibility so students can read one module at a time:
 | [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, rate-limit queue, transfer engine | Node server |
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
 | [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |
-| [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with graceful local fallback | Node server |
+| [auth.js](../auth.js) | Email/password accounts, httpOnly cookies, CSRF, and auth rate limits | Node server |
+| [auth.html](../auth.html), [auth.css](../auth.css), [auth-ui.js](../auth-ui.js) | Sign up, sign in, reset password, and the account menu | Browser |
+| [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with per-user rows and a shared cache | Node server |
 | [ai-provider.js](../ai-provider.js) | Hybrid AI + rule-based organizer validating LLM outputs against vibe & language rules | Node server |
 | [supabase/schema.sql](../supabase/schema.sql) | Postgres tables, partial indexes, and Row Level Security setup | Supabase SQL |
 | [server.test.js](../server.test.js) | Unit & mock-server integration tests using Node's built-in `node:test` | Node CLI |
@@ -51,9 +54,11 @@ Each file has a single responsibility so students can read one module at a time:
 
 Notice the deliberate security boundary between **RAM** and **Database**:
 
-- **Stays in server RAM only (`sessions` Map)**: Google, Spotify, and Apple user OAuth access/refresh tokens (`tokens` never leave the Node server and are never written to Postgres or browser storage).
-- **Persisted in Postgres / local JSON**: Shared track match lookups (`track_match_cache`), quota reset timestamps (`spotify_quota_states`), partial match checkpoints (`migration_checkpoints`), and undo logs (`transfer_history`).
-- **Session cookie (`migrate_sid`)**: `HttpOnly; SameSite=Lax` (plus `; Secure` automatically when served over `https://`). Only an opaque session ID lives in the cookie; [supabase-store.js](../supabase-store.js) hashes that cookie with SHA-256 before writing `session_id` into Postgres.
+- **Stays in server RAM only (`sessions` Map)**: Google, Spotify, and Apple user OAuth access/refresh tokens. They are attached to the signed-in migrate user and are never written to Postgres or sent to the browser.
+- **HttpOnly account cookies (`mm_at`, `mm_rt`)**: Supabase access and refresh tokens. `Secure; SameSite=Lax`. The browser script cannot read them.
+- **Persisted per user**: playlists, sort results, preferences, transfer history, checkpoints, and service display names, each with `user_id` and an `auth.uid()` policy.
+- **Shared on purpose**: `track_match_cache` and `spotify_quota_states`.
+- **Workspace cookie (`migrate_sid`)**: opaque id for the in-memory guest workspace. It is hashed before it is written as `session_id`.
 
 ---
 
@@ -62,7 +67,7 @@ Notice the deliberate security boundary between **RAM** and **Database**:
 Verify every JavaScript module compiles cleanly and the HTTP server responds:
 
 ```bash
-for f in catalog-utils.js supabase-store.js server.js app.js ai-provider.js server.test.js; do
+for f in catalog-utils.js supabase-store.js auth.js request-context.js server.js app.js auth-ui.js ai-provider.js server.test.js auth.test.js; do
   node --check "$f" || exit 1
 done
 
