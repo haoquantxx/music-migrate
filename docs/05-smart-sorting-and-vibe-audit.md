@@ -21,9 +21,9 @@ Our design in [smart-sorter.js](../smart-sorter.js) and [taxonomy.json](../taxon
 ```mermaid
 flowchart LR
   Input["Any Playlist (YouTube / Spotify / CSV / QQ / NetEase)"] --> Audit["auditPlaylist() · Check vibe families, scripts, mixes, dups"]
-  Input --> Mode{"LLM key in .env?"}
-  Mode -->|"No (0 API cost)"| Rules["buildSmartPlaylistPlan() · Built-in Smart Engine"]
-  Mode -->|"Yes"| LLM["ai-provider.js · Batched LLM + validateAndEnrichPlan()"]
+  Input --> Mode{"Owner's AI_PROVIDER key set?"}
+  Mode -->|"No, or the call fails"| Rules["buildSmartPlaylistPlan() · Built-in Smart Engine"]
+  Mode -->|"Yes"| LLM["ai-provider.js · One configured provider + validateAndEnrichPlan()"]
   Rules --> Clean["Reviewed Cohesive Groups"]
   LLM --> Clean
   Clean -->|"POST /api/sort/apply"| Workspace["Save clean playlists to workspace -> Export CSV or Transfer to Spotify / Apple"]
@@ -68,7 +68,7 @@ Automatically isolates YouTube items that are not single studio tracks:
 
 1. Load any playlist from YouTube, Spotify, QQ Music, NetEase, or CSV/JSON files (note: `parseImportedFiles` also preserves existing `Country`, `Genre`, `Emotion`, `Language` tags and excludes `duplicate:` rows cleanly).
 2. Click **◈ Audit vibes & clashes** (`POST /api/sort/audit`) to inspect health score, vibe clashes, language mismatches, non-songs, and duplicates — then either **Keep only clean tracks** or **Save split playlists to workspace**.
-3. Click **✧ Smart-sort / split playlist** (`POST /api/ai/suggest`) to generate cohesive playlists out of the box (Built-in Smart Engine) or with an optional LLM validated by `validateAndEnrichPlan()`.
+3. Click **✧ Smart-sort / split playlist** (`POST /api/ai/suggest`) to generate cohesive playlists out of the box (Built-in Smart Engine) or with the single LLM the server owner configured. The request cannot switch provider or model. A missing key or a failed call is logged on the server and the built-in engine still returns a plan. `validateAndEnrichPlan()` checks every LLM plan.
 4. Click **Save sorted playlists to workspace** (`POST /api/sort/apply`), then immediately **Transfer all playlists** (with Smart Sync + ISRC matching + Rollback) or **↓ Backup CSV**.
 
 ---

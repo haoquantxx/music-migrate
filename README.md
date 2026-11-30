@@ -26,7 +26,7 @@ Requires Node.js 20 or newer. The server uses Node built-ins; no npm packages ne
 
 ## Smart sorting & vibe-clash auditing (works with 0 AI keys)
 
-`migrate` includes a built-in universal sorting and auditing engine ([smart-sorter.js](smart-sorter.js) + [taxonomy.json](taxonomy.json)) that works out of the box without any paid AI key, plus optional Hybrid AI support when `AI_PROVIDER` (`openai`, `anthropic`, or `gemini`), `AI_MODEL`, and its API key are configured in `.env`.
+`migrate` includes a built-in universal sorting and auditing engine ([smart-sorter.js](smart-sorter.js) + [taxonomy.json](taxonomy.json)) that works out of the box without any paid AI key. Optional hybrid sorting uses whichever single provider the server owner set in `.env`. The default is xAI Grok. Listeners never pick a provider.
 
 After loading playlists from YouTube, Spotify, QQ Music, NetEase, or CSV/JSON files, select any playlist and use:
 
@@ -45,7 +45,7 @@ The workflow incorporates patterns studied across open-source and commercial mus
 - **Multi-format offline & local library CSV/JSON migration ([pitch7900/MusicMigrator](https://github.com/pitch7900/MusicMigrator), `ytm_sorter`)**: **Local CSV / JSON file(s)** reads multiple exported files at once — `playlists/csv/*.csv`, `playlists/json/*.json`, multi-playlist `sorted_tracks.csv`, Google Takeout `music library songs.csv`, Spotify/Soundiiz CSVs (`ISRC`, `Duration (ms)`), and plain `Title - Artist` lists — plus **↓ Backup CSV** exports any loaded playlist to CSV.
 - **Bidirectional Spotify & Apple Music flows ([oogunjob/Melody-Migrate](https://github.com/oogunjob/Melody-Migrate))**: Spotify is supported as both a source and destination using Spotify's February 2026 `/playlists/{id}/items` endpoints, alongside YouTube Music (read-only), Apple Music (destination), QQ Music (personal API source), and pasted NetEase track lists.
 
-See [Soundiiz transfer capability notes](https://support.soundiiz.com/hc/en-us/articles/40798310369426-What-Soundiiz-Can-and-Cannot-Transfer), [Spotify playlist API](https://developer.spotify.com/documentation/web-api/concepts/playlists), and provider structured-output docs for [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs), [Claude](https://docs.anthropic.com/en/docs/build-with-claude/structured-outputs), and [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).
+See [Soundiiz transfer capability notes](https://support.soundiiz.com/hc/en-us/articles/40798310369426-What-Soundiiz-Can-and-Cannot-Transfer), [Spotify playlist API](https://developer.spotify.com/documentation/web-api/concepts/playlists), and the structured-output docs for [xAI Grok](https://docs.x.ai/developers/model-capabilities/text/structured-outputs), [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs), [Claude](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), and [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).
 
 Do not send account passwords or sign-in codes to anyone. Sign-in happens on Google, Spotify, and Apple directly. API keys belong only in the ignored local `.env` file.
 
@@ -110,6 +110,40 @@ The app uses Tencent Music's official Agent Gateway for playlist details. Its pu
 
 No official public consumer playlist API is currently available to this prototype. Select **NetEase Cloud Music · paste list** and paste one `Title - Artist` row per track. The app then searches Spotify or Apple Music and builds a reviewed playlist there. This is a manual metadata import, not a NetEase account connection.
 
+### AI sorting provider (server owner only)
+
+Listeners do not choose a model. The person who runs the server sets **one** provider in `.env`, then restarts the app. The default is xAI Grok:
+
+```bash
+AI_PROVIDER=xai
+XAI_API_KEY=your-key-here
+# XAI_MODEL=grok-4.7
+# XAI_BASE_URL=https://api.x.ai/v1
+```
+
+`grok-4.7` is used when `XAI_MODEL` and `AI_MODEL` are both blank. Calls go to `POST https://api.x.ai/v1/responses` with a Bearer token and strict JSON Schema (`text.format`). To switch later, change `AI_PROVIDER` to another id and set that provider’s key. Only the selected provider is called. A provider-specific `*_MODEL` variable wins over `AI_MODEL`, which wins over the built-in default. Leave `AI_MODEL` blank unless you want that exact model id sent to whichever provider is active.
+
+| `AI_PROVIDER` | Default model | Default base URL | Structured output |
+| :--- | :--- | :--- | :--- |
+| `xai` | `grok-4.7` | `https://api.x.ai/v1` | JSON Schema (Responses API) |
+| `openai` | `gpt-6.2-astra` | `https://api.openai.com/v1` | JSON Schema (Responses API) |
+| `anthropic` | `claude-haiku-5-5` | `https://api.anthropic.com` | JSON Schema |
+| `gemini` | `gemini-4-hydrogen` | `https://generativelanguage.googleapis.com/v1beta` | JSON Schema (`responseSchema`) |
+| `mistral` | `mistral-large-4-0` | `https://api.mistral.ai/v1` | JSON Schema |
+| `deepseek` | `deepseek-flash` | `https://api.deepseek.com` | JSON mode, then local validation |
+| `qwen` | `qwen4-max` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | JSON mode (JSON Schema on regions that support it) |
+| `moonshot` | `kimi-k3.1-pro` | `https://api.moonshot.ai/v1` | JSON mode |
+| `zhipu` | `glm-5.3` | `https://api.z.ai/api/paas/v4` | JSON mode |
+| `doubao` | `doubao-seed-2-1-pro-260915` | `https://ark.cn-beijing.volces.com/api/v3` | JSON Schema (beta) |
+| `minimax` | `MiniMax-M3.1-Flash` | `https://api.minimax.io/v1` | Prompted JSON, then local validation |
+| `compatible` | none (set `OPENAI_COMPATIBLE_MODEL`) | set `OPENAI_COMPATIBLE_BASE_URL` | JSON mode by default |
+
+`openrouter`, `groq`, `together`, `ollama`, and `lmstudio` are presets of the same OpenAI-compatible adapter, with their usual base URLs. China and international hosts differ for Qwen, Kimi, GLM, Doubao, and MiniMax; set the matching `*_BASE_URL` (and a region-specific model for Doubao). `http://` is accepted only for `localhost`, `127.0.0.1`, and `::1`.
+
+If the selected key is missing, the base URL is rejected, or the call fails, the server logs a short reason and sorts with built-in Smart Rules. The log never includes the API key. `GET /api/ai/status` tells the app whether hybrid sorting is on (`mode` is `hybrid` or `smart-rules`). It does not return the vendor name, model id, base URL, or key, so a published instance does not advertise which account is being billed. The startup log on the server does name the active provider for the owner.
+
+Every model reply is still checked by `validateAndEnrichPlan()` before a playlist is shown.
+
 ## Current limitations
 
 - YouTube Data API provides channel playlists and video items (up to 500 source items per playlist in this prototype); it may not show every YouTube Music mix, liked playlist, or saved collection. Local CSV/JSON imports support up to 2,000 tracks per playlist. Playlist entries are matched to destination catalog tracks, so matches can be missing or imperfect.
@@ -118,7 +152,7 @@ No official public consumer playlist API is currently available to this prototyp
 - AI analysis handles up to 500 tracks per playlist across YouTube, Spotify, local CSV/JSON, QQ Music, and NetEase sources. It cannot classify private or deleted entries that an API omits, and it does not independently listen to or verify the audio. Low-confidence tags should be reviewed.
 - AI confidence labels are model-reported, not calibrated probabilities. Track classification is based on text metadata, not audio playback.
 - OAuth sessions and tokens live in server memory and are cleared when the server exits. This is a local, single-user development build, not a production multi-user service.
-- Account connection and AI provider configuration are separate: a Google/Spotify login does not provide an AI API key.
+- Account connection and AI provider configuration are separate: a Google/Spotify login does not provide an AI API key. The AI provider is chosen only in the server environment.
 
 ## Policies and privacy
 
