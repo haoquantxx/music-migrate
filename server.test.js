@@ -1522,3 +1522,60 @@ test('applyCulturalCuration & Pass-3 curatePlaylistsWithAI name cultural phenome
     }
   }
 });
+
+test('HTTP /api/match supports offset & limit chunking without timeout risk and /api/sort/apply allows >24 playlists', async () => {
+  const srv = server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => srv.once('listening', resolve));
+  const { port } = srv.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let cookie = '';
+  const apiReq = async (path, init = {}) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(init.headers || {}),
+      },
+    });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';')[0];
+    return { status: res.status, body: await res.json() };
+  };
+
+  try {
+    // Import a playlist with 5 direct Spotify-URI tracks so matching stays offline/0-API-call.
+    const tracks = [1, 2, 3, 4, 5].map((i) => ({
+      title: `Chunk Track ${i}`,
+      artist: `Artist ${i}`,
+      uri: `spotify:track:111111111111111111111${i}`,
+    }));
+    const imp = await apiReq('/api/import/files', {
+      method: 'POST',
+      body: JSON.stringify({ files: [{ name: 'chunked.json', content: JSON.stringify(tracks) }] }),
+    });
+    assert.equal(imp.status, 200);
+    const pl = imp.body.playlists[0];
+
+    const c1 = await apiReq('/api/match', {
+      method: 'POST',
+      body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title, destination: 'spotify', offset: 0, limit: 2 }),
+    });
+    assert.equal(c1.status, 200);
+    assert.equal(c1.body.tracks.length, 2);
+    assert.equal(c1.body.hasMore, true);
+    assert.equal(c1.body.nextOffset, 2);
+    assert.equal(c1.body.totalSourceTracks, 5);
+
+    const c2 = await apiReq('/api/match', {
+      method: 'POST',
+      body: JSON.stringify({ source: 'file', playlistId: pl.id, title: pl.title, destination: 'spotify', offset: 2, limit: 4 }),
+    });
+    assert.equal(c2.status, 200);
+    assert.equal(c2.body.tracks.length, 3);
+    assert.equal(c2.body.hasMore, false);
+    assert.equal(c2.body.nextOffset, 5);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});

@@ -105,7 +105,7 @@ function getSpotifyQuotaState(clientId) {
   return state;
 }
 /**
- * Pattern: Serialized async promise queue — runs Spotify HTTP calls one at a time at least 320 ms apart per Client ID.
+ * Pattern: Serialized async promise queue — runs Spotify HTTP calls one at a time at least 600 ms apart per Client ID.
  * Prevents bursting parallel searches that trigger Spotify HTTP 429 ('too many requests' rate-limiting).
  *
  * @param {object} quotaState - Tracker returned by `getSpotifyQuotaState()`.
@@ -122,8 +122,8 @@ function enqueueSpotifyRequest(quotaState, task) {
       throw err;
     }
     const now = Date.now();
-    // Enforce >=320ms spacing (~3 req/s max) and honor any prior Retry-After timestamp.
-    const waitUntil = Math.max(quotaState.retryAt || 0, (quotaState.lastRequestAt || 0) + 320);
+    // Enforce >=600ms spacing (~1.6 req/s max) and honor any prior Retry-After timestamp to prevent burst bans.
+    const waitUntil = Math.max(quotaState.retryAt || 0, (quotaState.lastRequestAt || 0) + 600);
     if (waitUntil > now) await new Promise((resolve) => setTimeout(resolve, waitUntil - now));
     quotaState.lastRequestAt = Date.now();
     return task();
@@ -335,9 +335,10 @@ async function jsonFetch(url,options={}) {
     err.status=429;err.reason='QUOTA_EXCEEDED';err.retryAfter=Math.ceil((quotaState.quotaResetAt-Date.now())/1000);throw err;
   }
   for(let attempt=0;attempt<6;attempt++){
+    const reqOpts={...fetchOptions,signal:fetchOptions.signal||AbortSignal.timeout(25000)};
     const response=isSpotify
-      ? await enqueueSpotifyRequest(quotaState,()=>fetch(url,fetchOptions))
-      : await fetch(url,fetchOptions);
+      ? await enqueueSpotifyRequest(quotaState,()=>fetch(url,reqOpts))
+      : await fetch(url,reqOpts);
     const text=await response.text();let data;try{data=text?JSON.parse(text):{};}catch{data={message:text};}
     if(response.ok)return data;
     const retryAfter=Number(response.headers.get('Retry-After'));
@@ -685,6 +686,8 @@ function isSpotifyCacheEntryValid(entry) {
 async function buildExistingSpotifyTargetIndex(session, playlistTitle) {
   const name = String(playlistTitle || '').trim().toLowerCase();
   if (!name || !session.tokens.spotify) return null;
+  const cachedIndex = session.spotifyTargetIndexCache?.get(name);
+  if (cachedIndex && cachedIndex.expiresAt > Date.now()) return cachedIndex.value;
   try {
     const owned = await listSpotifyPlaylists(session);
     const myId = session.accounts?.spotifyUserId;
@@ -715,7 +718,7 @@ async function buildExistingSpotifyTargetIndex(session, playlistTitle) {
       const key = `${normalize(cand.title)}|${normalize(cand.artist)}`;
       if (!byKey.has(key)) byKey.set(key, cand);
     }
-    return {
+    const indexObj = {
       playlistId: existing.id,
       /**
        * Finds an already-present copy of `track` inside the existing destination playlist.
@@ -737,6 +740,9 @@ async function buildExistingSpotifyTargetIndex(session, playlistTitle) {
         return null;
       },
     };
+    session.spotifyTargetIndexCache ||= new Map();
+    session.spotifyTargetIndexCache.set(name, { value: indexObj, expiresAt: Date.now() + 90000 });
+    return indexObj;
   } catch {
     return null;
   }
@@ -1111,13 +1117,13 @@ async function handleRequest(req,res,url,session){
       const input=await bodyJson(req);const tracks=parseManualTrackList(input.tracks);if(!tracks.length)return send(res,400,{error:'Paste at least one track. Use one “Title - Artist” row or tab-separated Title and Artist columns per line.'});const title=String(input.title||'NetEase Cloud Music playlist').trim().slice(0,120)||'Imported playlist';const playlist=saveImportedPlaylist(session,'netease',title,tracks);return send(res,200,{playlist});
     }
     if(url.pathname==='/api/match'&&req.method==='POST'){
-      // FIXME: Matches the entire playlist synchronously inside one HTTP POST; long jobs cannot stream progress or run as background tasks yet.
-      const input=await bodyJson(req);const destination=input.destination==='apple'?'apple':'spotify';const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';const quotaSaver=input.quotaSaver!==false;const enrichPublic=input.enrichPublic!==false;const smartSync=Boolean(input.smartSync);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(destination==='apple'&&!session.tokens.apple?.userToken)return send(res,401,{error:'Connect Apple Music before searching its catalog.'});let source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(Array.isArray(input.trackIds)){const requested=[...new Set(input.trackIds.filter(id=>typeof id==='string'))];const available=new Set(source.map(track=>track.videoId));if(!requested.length||requested.some(id=>!available.has(id)))return send(res,400,{error:'One or more selected tracks are no longer in this playlist.'});const selected=new Set(requested);source=source.filter(track=>selected.has(track.videoId));}if(!source.length)return send(res,200,{title:input.title||'Playlist',destination,source:sourceProvider,tracks:[],matched:0,unmatched:0});
+      const input=await bodyJson(req);const destination=input.destination==='apple'?'apple':'spotify';const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';const quotaSaver=input.quotaSaver!==false;const enrichPublic=input.enrichPublic!==false;const smartSync=Boolean(input.smartSync);if(typeof input.playlistId!=='string'||input.playlistId.length>200)return send(res,400,{error:'Choose a valid playlist.'});if(destination==='apple'&&!session.tokens.apple?.userToken)return send(res,401,{error:'Connect Apple Music before searching its catalog.'});let source=await getSourcePlaylist(session,sourceProvider,input.playlistId);if(Array.isArray(input.trackIds)){const requested=[...new Set(input.trackIds.filter(id=>typeof id==='string'))];const available=new Set(source.map(track=>track.videoId));if(!requested.length||requested.some(id=>!available.has(id)))return send(res,400,{error:'One or more selected tracks are no longer in this playlist.'});const selected=new Set(requested);source=source.filter(track=>selected.has(track.videoId));}const totalSourceTracks=source.length;if(!totalSourceTracks)return send(res,200,{title:input.title||'Playlist',destination,source:sourceProvider,tracks:[],matched:0,unmatched:0,offset:0,limit:0,nextOffset:0,hasMore:false,totalSourceTracks:0});
+      const offset=Math.max(0,Math.floor(Number(input.offset)||0));const rawLimit=Number(input.limit);const limit=Number.isFinite(rawLimit)&&rawLimit>0?Math.max(1,Math.min(200,Math.floor(rawLimit))):0;const slice=limit>0?source.slice(offset,offset+limit):source;
       const existingTargetIndex=destination==='spotify'&&smartSync&&input.title?await buildExistingSpotifyTargetIndex(session,input.title):null;
       const tracks=[];
       // Sequential matching prevents bursting provider rate limits concurrently and preserves clean checkpoint indexes if interrupted.
-      for(let i=0;i<source.length;i++){
-        const track=source[i];
+      for(let i=0;i<slice.length;i++){
+        const track=slice[i];
         try{
           const existingHit=existingTargetIndex?.findMatch(track);
           const candidates=existingHit?[existingHit]:destination==='apple'?await appleSearch(session,track):await spotifySearch(session,track,{quotaSaver,enrichPublic});
@@ -1128,7 +1134,8 @@ async function handleRequest(req,res,url,session){
           // Checkpoint pattern: on HTTP 429 or long Spotify quota pauses, return partial matches already found and save progress so the user can retry only remaining tracks later.
           if((err.status===429||err.reason==='QUOTA_EXCEEDED')&&tracks.length>0){
             const ckKey=`${destination}:${sourceProvider}:${input.playlistId}`;
-            const partialPayload={checkpointKey:ckKey,title:input.title||'Music playlist',destination,source:sourceProvider,playlistId:input.playlistId,tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length,partial:true,totalSourceTracks:source.length,stoppedAtIndex:i,quotaExceeded:err.reason==='QUOTA_EXCEEDED',retryAfter:err.retryAfter||null,warning:err.message,updatedAt:new Date().toISOString()};
+            const stoppedAt=offset+i;
+            const partialPayload={checkpointKey:ckKey,title:input.title||'Music playlist',destination,source:sourceProvider,playlistId:input.playlistId,tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length,partial:true,totalSourceTracks,offset,nextOffset:stoppedAt,stoppedAtIndex:stoppedAt,quotaExceeded:err.reason==='QUOTA_EXCEEDED',retryAfter:err.retryAfter||null,warning:err.message,updatedAt:new Date().toISOString()};
             session.checkpoints.set(ckKey,partialPayload);
             void supabase.saveCheckpoint(session.id,partialPayload);
             return send(res,200,partialPayload);
@@ -1136,10 +1143,14 @@ async function handleRequest(req,res,url,session){
           throw err;
         }
       }
-      const doneKey=`${destination}:${sourceProvider}:${input.playlistId}`;
-      session.checkpoints.delete(doneKey);
-      void supabase.deleteCheckpoint(doneKey,session.id);
-      return send(res,200,{title:input.title||'Music playlist',destination,source:sourceProvider,tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length,partial:false,totalSourceTracks:source.length});
+      const nextOffset=offset+slice.length;
+      const hasMore=limit>0&&nextOffset<totalSourceTracks;
+      if(!hasMore){
+        const doneKey=`${destination}:${sourceProvider}:${input.playlistId}`;
+        session.checkpoints.delete(doneKey);
+        void supabase.deleteCheckpoint(doneKey,session.id);
+      }
+      return send(res,200,{title:input.title||'Music playlist',destination,source:sourceProvider,tracks,matched:tracks.filter(t=>t.match).length,unmatched:tracks.filter(t=>!t.match).length,partial:false,offset,limit,nextOffset,hasMore,totalSourceTracks});
     }
     if(url.pathname==='/api/checkpoints'&&req.method==='GET'){
       const remote=await supabase.listCheckpoints(session.id);
@@ -1176,8 +1187,8 @@ async function handleRequest(req,res,url,session){
       if(!groups.length)return send(res,400,{error:'Include at least one clean playlist group to save.'});
       if(sourceProvider==='file'&&input.replaceSource!==false)session.importedPlaylists?.delete(input.playlistId);
       const created=[];
-      // Cap created playlist groups per click at 24 to keep UI/DB storage bounded.
-      for(const group of groups.slice(0,24)){
+      // Cap created playlist groups per click at 60 to preserve full library splits without dropping playlists.
+      for(const group of groups.slice(0,60)){
         const name=String(group?.name||'').trim().slice(0,100);
         const rawIds=Array.isArray(group?.trackIds)?group.trackIds:[];
         const tracks=rawIds.map(id=>{const src=byId.get(id);if(!src)return null;const meta=classifyTrack(src);return {...src,genre:meta.genre,emotion:meta.emotion,language:meta.language,country:meta.country};}).filter(Boolean);
@@ -1215,7 +1226,7 @@ async function handleRequest(req,res,url,session){
           await spotifyApi(session,`/playlists/${encodeURIComponent(tx.playlistId)}/items`,{method:'DELETE',body:JSON.stringify({items:batch.map(uri=>({uri}))})});
         }
       }
-      tx.rolledBack=true;session.spotifyPlaylistsCache=null;void supabase.markRolledBack(tx.txId,session.id);return send(res,200,{ok:true,tx});
+      tx.rolledBack=true;session.spotifyPlaylistsCache=null;session.spotifyTargetIndexCache=null;void supabase.markRolledBack(tx.txId,session.id);return send(res,200,{ok:true,tx});
     }
     if(url.pathname==='/api/transfer'&&req.method==='POST'){
       // Validation regexes: `existingPlaylistId` allows safe alphanumeric/hyphen IDs (`"37i9dQZF1DXcBWIGoYBM5M"`); `validUri` strictly enforces `apple:song:<id>` or `spotify:track:<id>` to block arbitrary URI injection.
@@ -1268,7 +1279,7 @@ async function handleRequest(req,res,url,session){
         }else if(action==='updated'){
           action='skipped_existing';
         }
-        session.spotifyPlaylistsCache=null;
+        session.spotifyPlaylistsCache=null;session.spotifyTargetIndexCache=null;
         const tx=action!=='skipped_existing'?recordTransferTx(session,{destination:'spotify',action,playlistId,playlistName,url:playlistUrl,addedUris:urisToAdd,addedCount,skippedExisting}):null;
         return send(res,200,{ok:true,id:playlistId,name:playlistName,action,count:addedCount,skippedExisting,privacy:'private',url:playlistUrl,txId:tx?.txId||null});
       }
@@ -1334,6 +1345,8 @@ const server=http.createServer((req,res)=>{
   // Pattern: AsyncLocalStorage context — binds `session` to this request's async call chain so nested DB calls know who is acting without extra parameters.
   runWithSession(session,()=>handleRequest(req,res,url,session));
 });
+server.requestTimeout = 0;
+server.headersTimeout = 60000;
 // Hourly garbage collector evicts sessions idle for > 12h (`12*60*60*1000` ms); `.unref()` lets Node exit cleanly during automated tests.
 setInterval(()=>{const cutoff=Date.now()-12*60*60*1000;for(const[id,s]of sessions)if(s.lastSeen<cutoff)sessions.delete(id);},60*60*1000).unref();
 // Only warm caches and bind a TCP listening socket when executed directly (`node server.js`), NOT when `require()`'d by tests.
