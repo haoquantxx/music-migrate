@@ -1,6 +1,6 @@
 /* Account pages. Same dark screen and violet accent as the landing hero. */
 
-:root {
+body.mm-auth-page {
   color-scheme: dark;
   --canvas: #07070d;
   --ink: #f7f7fb;
@@ -13,10 +13,6 @@
   --good: #7ddea8;
   --danger: #ff9a9a;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, "Helvetica Neue", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "PingFang SC", "Hiragino Sans", "Noto Sans SC", "Noto Sans JP", "Source Han Sans", sans-serif;
-}
-
-* { box-sizing: border-box; }
-body.mm-auth-page {
   margin: 0;
   min-height: 100vh;
   color: var(--ink);
@@ -29,10 +25,15 @@ body.mm-auth-page {
     radial-gradient(420px 320px at 70% 90%, rgba(29, 185, 84, 0.22), transparent 64%),
     var(--canvas);
 }
-body.mm-auth-page a { color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.site-header {
+body.mm-auth-page,
+body.mm-auth-page *,
+.mm-account,
+.mm-account * { box-sizing: border-box; }
+body.mm-auth-page a { color: inherit; }
+body.mm-auth-page :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+body.mm-auth-page .site-header {
   width: min(1180px, calc(100% - 48px));
   margin: 0 auto;
   min-height: 72px;
@@ -41,7 +42,7 @@ body.mm-auth-page a { color: inherit; }
   justify-content: space-between;
   gap: 16px;
 }
-.brand {
+body.mm-auth-page .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -51,7 +52,7 @@ body.mm-auth-page a { color: inherit; }
   font-size: 20px;
   text-decoration: none;
 }
-.brand-mark {
+body.mm-auth-page .brand-mark {
   width: 32px;
   height: 32px;
   border-radius: 9px;
@@ -60,10 +61,13 @@ body.mm-auth-page a { color: inherit; }
   background: linear-gradient(145deg, #fb5c74, #6b4dff);
   color: #fff;
 }
-.brand-mark svg { width: 18px; height: 18px; }
-.header-nav { display: flex; align-items: center; gap: 8px; }
-.text-link { text-decoration: none; font-weight: 600; padding: 8px 12px; }
-.btn, .mm-auth-submit, .mm-account-button, .mm-account-link {
+body.mm-auth-page .brand-mark svg { width: 18px; height: 18px; }
+body.mm-auth-page .header-nav { display: flex; align-items: center; gap: 8px; }
+body.mm-auth-page .text-link { text-decoration: none; font-weight: 600; padding: 8px 12px; }
+body.mm-auth-page .btn,
+.mm-auth-submit,
+.mm-account-button,
+.mm-account-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -77,11 +81,11 @@ body.mm-auth-page a { color: inherit; }
   text-decoration: none;
   cursor: pointer;
 }
-.btn-primary { background: var(--accent); color: var(--accent-ink); }
+body.mm-auth-page .btn-primary { background: var(--accent); color: var(--accent-ink); }
 .mm-auth-submit { width: 100%; background: var(--accent); color: var(--accent-ink); }
 .mm-auth-submit[disabled] { opacity: 0.65; cursor: wait; }
 
-main {
+body.mm-auth-page main {
   width: min(480px, calc(100% - 32px));
   margin: 24px auto 48px;
 }
@@ -138,15 +142,40 @@ main {
   font-size: 14px;
   font-weight: 600;
 }
+.mm-account-link:not(.is-quiet) {
+  background: var(--accent, #5b35f5);
+  color: var(--accent-ink, #ffffff);
+}
 .mm-account-button.is-quiet, .mm-account-link.is-quiet {
   min-height: 40px;
   background: transparent;
   color: var(--ink);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.28));
+}
+.hero-screen .mm-account-email,
+.hero-screen .mm-account-button.is-quiet,
+.hero-screen .mm-account-link.is-quiet {
+  color: #f7f7fb;
   border-color: rgba(255, 255, 255, 0.28);
+}
+.hero-screen .mm-account-link:not(.is-quiet) {
+  background: #ffffff;
+  color: #14141c;
+}
+.header-nav > [hidden],
+.header-nav:has(#mm-account-menu .mm-account) > a[href="/signin"],
+.header-nav:has(#mm-account-menu .mm-account) > a[href="/signup"] {
+  display: none;
+}
+.topbar .mm-account-button,
+.topbar .mm-account-link {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {
-  .site-header { width: min(1180px, calc(100% - 28px)); }
+  body.mm-auth-page .site-header { width: min(1180px, calc(100% - 28px)); }
   .mm-account-email { display: none; }
   .mm-auth-card { padding: 22px 18px; }
 }

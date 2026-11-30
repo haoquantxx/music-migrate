@@ -225,6 +225,13 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     const appHtml = await appPage.text();
     assert.match(appHtml, /id="mm-account-menu"/);
     assert.match(appHtml, /auth-ui\.js/);
+    const authCssRes = await fetch(`${base}/auth.css`);
+    assert.equal(authCssRes.status, 200);
+    const authCss = await authCssRes.text();
+    assert.doesNotMatch(authCss, /(?:^|\n)\s*:root\b/);
+    assert.doesNotMatch(authCss, /(?:^|\n)\s*main\s*\{/);
+    assert.doesNotMatch(authCss, /(?:^|\n)\s*\.(?:site-header|brand|brand-mark|text-link|btn(?:-primary)?)\b/);
+    assert.match(authCss, /body\.mm-auth-page\s+main\s*\{/);
     assert.equal((await fetch(`${base}/auth.js`)).status, 404);
 
     let blocked = null;

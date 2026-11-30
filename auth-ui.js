@@ -38,9 +38,17 @@
 
   function renderMenu() {
     if (!menu) return;
+    const nav = menu.closest('.header-nav');
+    const staticLinks = nav ? Array.from(nav.querySelectorAll('a[href="/signin"], a[href="/signup"]')) : [];
     if (account?.email) {
+      staticLinks.forEach((link) => { link.hidden = true; });
       menu.innerHTML = `<div class="mm-account"><span class="mm-account-email">${escapeHtml(account.email)}</span><button class="mm-account-button is-quiet" type="button" id="mm-signout">Sign out</button></div>`;
       menu.querySelector('#mm-signout').addEventListener('click', signOut);
+      return;
+    }
+    if (staticLinks.length) {
+      staticLinks.forEach((link) => { link.hidden = false; });
+      menu.innerHTML = '';
       return;
     }
     menu.innerHTML = `<div class="mm-account"><a class="mm-account-link is-quiet" href="/signin">Sign in</a><a class="mm-account-link" href="/signup">Sign up</a></div>`;
