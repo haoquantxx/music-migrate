@@ -2,6 +2,12 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Per-user song rows, labels, and migration jobs
+
+- **Feature · Library data model, off by default**: Added [supabase/migrations/20261130133000_library_model.sql](supabase/migrations/20261130133000_library_model.sql) and [db/](db/). Songs, labels, plan items, and migration jobs can live in Postgres for each signed-in person. `DATA_STORE` defaults to `memory`, so a computer that does not set it keeps working as it does today.
+- **Why**: The public site will need each person's library in the database. Today the owner's copy still runs on one machine, so the database path is a switch, not the default. The new tables extend the account tables from the auth work (`user_playlists`, `sort_results`, checkpoints, and transfer history) instead of creating a second copy of those.
+- **Files**: [db/library-store.js](db/library-store.js), [db/hooks.js](db/hooks.js), [db/sorter-rows.js](db/sorter-rows.js), [scripts/import-ytm-sorter.js](scripts/import-ytm-sorter.js), [server.js](server.js), [docs/03-data-model.md](docs/03-data-model.md), [supabase/schema.sql](supabase/schema.sql). `spotify_quota_states` is not changed.
+
 ## 2026-11-30 — Email accounts and per-user libraries
 
 - **Feature · Sign up and sign in**: Added [auth.js](auth.js) so the public site can create and restore a Supabase Auth email/password session without a new npm package. Sign-up supports confirmation email, plus sign-in, sign-out, forgot/reset password, and refresh. Sessions live in `HttpOnly; Secure; SameSite=Lax` cookies (`mm_at`, `mm_rt`). `/signin` and `/signup` open [auth.html](auth.html). The account menu sits in the workspace header.

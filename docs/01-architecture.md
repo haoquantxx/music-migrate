@@ -45,6 +45,7 @@ Each file has a single responsibility so students can read one module at a time:
 | [auth.js](../auth.js) | Email/password accounts, httpOnly cookies, CSRF, and auth rate limits | Node server |
 | [auth.html](../auth.html), [auth.css](../auth.css), [auth-ui.js](../auth-ui.js) | Sign up, sign in, reset password, and the account menu | Browser |
 | [supabase-store.js](../supabase-store.js) | Zero-dependency Postgres REST persistence with per-user rows and a shared cache | Node server |
+| [db/](../db/) | Library tracks, labels, plans, and migration jobs. Off unless `DATA_STORE=supabase` | Node server |
 | [ai-provider.js](../ai-provider.js) | Hybrid AI + rule-based organizer validating LLM outputs against vibe & language rules | Node server |
 | [supabase/schema.sql](../supabase/schema.sql) | Postgres tables, partial indexes, and Row Level Security setup | Supabase SQL |
 | [server.test.js](../server.test.js) | Unit & mock-server integration tests using Node's built-in `node:test` | Node CLI |
@@ -55,7 +56,7 @@ Each file has a single responsibility so students can read one module at a time:
 
 Notice the deliberate security boundary between **RAM** and **Database**:
 
-- **Stays in server RAM only (`sessions` Map)**: Google, Spotify, and Apple user OAuth access/refresh tokens. They are attached to the signed-in migrate user and are never written to Postgres or sent to the browser.
+- **Stays in server RAM by default (`sessions` Map)**: Google, Spotify, and Apple access tokens, and refresh tokens too. They are attached to the signed-in migrate user and are never sent to the browser. If `DATA_STORE=supabase` and `TOKEN_ENCRYPTION_KEY` are both set, only the refresh token is stored, and only as AES-GCM ciphertext. Disconnect deletes that row.
 - **HttpOnly account cookies (`mm_at`, `mm_rt`)**: Supabase access and refresh tokens. `Secure; SameSite=Lax`. The browser script cannot read them.
 - **Persisted per user**: playlists, sort results, preferences, transfer history, checkpoints, and service display names, each with `user_id` and an `auth.uid()` policy.
 - **Shared on purpose**: `track_match_cache` and `spotify_quota_states`.

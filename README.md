@@ -11,6 +11,7 @@ If you are studying how this app works end-to-end (written step-by-step in handb
 | [01 · Architecture & Request Lifecycle](docs/01-architecture.md) | How the browser UI, zero-dependency Node server, OAuth PKCE, RAM sessions, and database boundary fit together |
 | [02 · Track Matching, ISRC & Quota Defense](docs/02-matching-and-quota.md) | Cleaning noisy titles, ISRC + duration scoring, Deezer pre-tagging, 0-call URI pass-through, per-Client-ID pacing queues, and BYO Client ID |
 | [03 · Database Setup (Supabase Postgres)](docs/03-database.md) | Creating the Supabase project, running [supabase/schema.sql](supabase/schema.sql), RLS setup, `sb_secret_` vs legacy JWT headers, and PostgREST helpers |
+| [03b · Per-user library data model](docs/03-data-model.md) | Where songs, labels, plans, and migration jobs will live once `DATA_STORE=supabase` is turned on |
 | [04 · Imports, Smart Sync, Rollback & Deployment](docs/04-import-sync-rollback.md) | Multi-format CSV/JSON parsers, Smart Sync deduplication, one-click Undo rollback, partial checkpoints, and `Dockerfile` deployment |
 | [05 · Smart Sorting & Vibe-Clash Auditing](docs/05-smart-sorting-and-vibe-audit.md) | Universal genre taxonomy, script detection, non-song/duplicate quarantine, vibe-family separation, and zero-key + hybrid playlist splitting |
 | [Changelog](CHANGELOG.md) | Plain-language log of every bugfix and feature upgrade added over time |
@@ -90,7 +91,7 @@ Accounts are email and password through Supabase Auth. Open `/auth.html` to sign
 When publishing, connect **Supabase Postgres** so the shared match cache survives restarts and each person’s library, history, checkpoints, and preferences stay on their `user_id`:
 
 1. Create a project at [Supabase](https://supabase.com/dashboard).
-2. Open **SQL Editor** and run [`supabase/schema.sql`](supabase/schema.sql). An existing database can run [`supabase/migrations/20261130120000_user_accounts.sql`](supabase/migrations/20261130120000_user_accounts.sql) instead.
+2. Open **SQL Editor** and run [`supabase/schema.sql`](supabase/schema.sql). An existing database can run [`supabase/migrations/20261130120000_user_accounts.sql`](supabase/migrations/20261130120000_user_accounts.sql) instead. Song rows, labels, and migration jobs are a later file, [`supabase/migrations/20261130133000_library_model.sql`](supabase/migrations/20261130133000_library_model.sql). Leave `DATA_STORE` unset (memory) until that file has been run. See [03b · data model](docs/03-data-model.md).
 3. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SECRET_KEY` to the server `.env`. All three stay on the server. Enable Email auth and SMTP as described in [03 · Database](docs/03-database.md).
 4. For cloud hosting (Docker / Render / Fly / Railway), use the included [`Dockerfile`](Dockerfile), set `HOST=0.0.0.0`, and set `APP_BASE_URL` plus provider OAuth redirect URIs to your HTTPS domain.
 
@@ -121,7 +122,7 @@ No official public consumer playlist API is currently available to this prototyp
 - QQ Music imports use Tencent's [official QQ Music skills](https://github.com/tencentmusic/qqmusic-skills) with a user-bound key. This app reads a user-selected playlist only; it does not write a playlist back to QQ Music. NetEase is supported through pasted track metadata because no official public consumer playlist API is available to this prototype. Do not use reverse-engineered private endpoints as a substitute for provider authorization.
 - AI analysis handles up to 500 tracks per playlist across YouTube, Spotify, local CSV/JSON, QQ Music, and NetEase sources. It cannot classify private or deleted entries that an API omits, and it does not independently listen to or verify the audio. Low-confidence tags should be reviewed.
 - AI confidence labels are model-reported, not calibrated probabilities. Track classification is based on text metadata, not audio playback.
-- Music-service OAuth tokens live in server memory and are cleared when the server exits or the person signs out. Saved playlists and transfer history stay in Supabase under that person’s `user_id` when the database is configured. Guest import and sorting stay in memory until they sign up.
+- Music-service access tokens live in server memory and are cleared when the server exits or the person signs out. Refresh tokens stay in memory too, unless `DATA_STORE=supabase` and `TOKEN_ENCRYPTION_KEY` are set, in which case only ciphertext is stored and disconnect deletes it. With the default `DATA_STORE=memory`, libraries stay on this computer. Saved playlists and transfer history stay in Supabase under that person’s `user_id` when the database is configured and the person is signed in. Guest import and sorting stay in memory until they sign up.
 - Account connection and AI provider configuration are separate: a Google/Spotify login does not provide an AI API key.
 
 ## Policies and privacy
