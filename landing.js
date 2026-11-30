@@ -1,5 +1,30 @@
+/*
+ * Public Marketing Landing Page Controller (Browser)
+ *
+ * Responsibility: Populates all marketing copy, comparison tables, FAQs, SVG service marks,
+ * and the interactive 3-scene hero demo on `/` (`landing.html`), and forwards returning OAuth
+ * redirects (`/?connected=...` / `/?auth=...`) on to `/app`.
+ *
+ * Role in app: Runs strictly in the browser — it CANNOT read `.env`, open ports, or hold secrets
+ * (all OAuth/API secrets stay on `server.js`).
+ *
+ * Main flow:
+ *   1. Define centralized `COPY` strings and sample animation data.
+ *   2. Redirect returning OAuth callbacks immediately via `forwardAuthReturn()`.
+ *   3. Hydrate `[data-copy]` and `[data-href]` DOM slots safely with `textContent` (`fillCopy()`).
+ *   4. Render steps, match ladder, comparison table, services grid, trust points, FAQ, and demo tabs.
+ *   5. Run the hero scene timer (`showScene()` / `restartTimer()`), respecting OS reduced-motion settings.
+ *
+ * Prerequisite concepts: DOM queries & `createElement`, XSS-safe `textContent`, SVG logos, `prefers-reduced-motion`.
+ */
 /* Marketing copy lives in this file. Edit strings here; the page reads them on load.
    Routes for the other agent's auth work are COPY.routes.signup and COPY.routes.signin. */
+
+// ─────────────────────────────────────────────
+// Centralized marketing copy & sample demo data
+// ─────────────────────────────────────────────
+
+// FIXME: Draft editorial review markers (`confirm` list and `match.placeholder`) remain inside `COPY` below; they are currently unrendered in the DOM, but should be cleaned up once copy is finalized.
 const COPY = {
   brand: 'migrate',
   routes: {
@@ -181,17 +206,55 @@ const COPY = {
   },
 };
 
+// ─────────────────────────────────────────────
+// DOM selectors & declarative copy binding helpers
+// ─────────────────────────────────────────────
+
+/**
+ * Selects the first DOM element matching `sel` inside `root`.
+ *
+ * @param {string} sel - CSS selector string.
+ * @param {ParentNode} [root=document] - Container element to search within.
+ * @returns {Element|null} First matching element, or null if missing.
+ */
 const $ = (sel, root = document) => root.querySelector(sel);
+
+/**
+ * Selects all matching DOM elements as a standard JavaScript Array (instead of a NodeList).
+ *
+ * @param {string} sel - CSS selector string.
+ * @param {ParentNode} [root=document] - Container element to search within.
+ * @returns {Array<Element>} Matching elements array.
+ */
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/**
+ * Resolves a dot-separated lookup path (like `'hero.title'`) against the `COPY` dictionary.
+ *
+ * @param {string} path - Dot-delimited key path.
+ * @returns {*} Looked-up string, object, or array, or undefined if missing.
+ */
 function read(path) {
   return path.split('.').reduce((obj, key) => (obj == null ? obj : obj[key]), COPY);
 }
 
+/**
+ * Strips any internal `[CONFIRM: ...]` draft review wrappers so copy renders cleanly in the UI.
+ *
+ * @param {*} value - Raw string from `COPY`.
+ * @returns {string} Display-ready copy text.
+ */
 function visible(value) {
+  // Matches draft wrapper markers like `[CONFIRM: file import works]` and keeps only the inner text.
   return String(value).replace(/\[CONFIRM:\s*([^\]]*)\]/g, '$1');
 }
 
+/**
+ * Pattern: Declarative DOM hydration — populates every `[data-copy]` text node and `[data-href]` link from `COPY`.
+ * Uses `textContent` (never `innerHTML`) so copy strings cannot accidentally inject raw HTML.
+ *
+ * @returns {void}
+ */
 function fillCopy() {
   $$('[data-copy]').forEach((node) => {
     const value = read(node.dataset.copy);
@@ -204,6 +267,14 @@ function fillCopy() {
   document.title = `${visible(COPY.hero.title)} — ${COPY.brand}`;
 }
 
+/**
+ * Creates a DOM element with optional CSS class and XSS-safe plain-text content.
+ *
+ * @param {string} tag - HTML tag name (e.g., `'li'`, `'article'`).
+ * @param {string|null} className - Space-separated CSS classes, or null for none.
+ * @param {*} [text] - Optional text assigned via `textContent`.
+ * @returns {HTMLElement} Newly created element.
+ */
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -211,6 +282,15 @@ function el(tag, className, text) {
   return node;
 }
 
+// ─────────────────────────────────────────────
+// Section renderers (How, Match, Comparison, Services, FAQ)
+// ─────────────────────────────────────────────
+
+/**
+ * Renders the 3-step onboarding cards into `#how-steps`.
+ *
+ * @returns {void}
+ */
 function renderSteps() {
   const list = $('#how-steps');
   COPY.how.steps.forEach((step) => {
@@ -220,6 +300,11 @@ function renderSteps() {
   });
 }
 
+/**
+ * Renders the 4-stage track recovery ladder (ISRC -> Alternates -> Unavailable -> Visible unmatched) into `#match-ladder`.
+ *
+ * @returns {void}
+ */
 function renderLadder() {
   const list = $('#match-ladder');
   COPY.match.steps.forEach((step) => {
@@ -229,6 +314,11 @@ function renderLadder() {
   });
 }
 
+/**
+ * Populates the decorative grouped-playlist mosaic grid inside `#group-visual`.
+ *
+ * @returns {void}
+ */
 function renderGroup() {
   const host = $('#group-visual');
   if (!host) return;
@@ -241,6 +331,11 @@ function renderGroup() {
   });
 }
 
+/**
+ * Renders the side-by-side "First result" vs "Kept in view" comparison visual inside `#match-visual`.
+ *
+ * @returns {void}
+ */
 function renderVersus() {
   const host = $('#match-visual');
   if (!host) return;
@@ -263,6 +358,13 @@ function renderVersus() {
   host.append(before, after);
 }
 
+/**
+ * Builds one `<td>` comparison table cell with an `aria-hidden` status icon (`aria-hidden` hides decorative symbols from screen readers).
+ *
+ * @param {'yes'|'no'} kind - Visual cell variant.
+ * @param {string} text - Cell description text.
+ * @returns {HTMLTableCellElement} Formatted table cell.
+ */
 function scoreCell(kind, text) {
   const td = document.createElement('td');
   td.className = `score score-${kind}`;
@@ -272,6 +374,11 @@ function scoreCell(kind, text) {
   return td;
 }
 
+/**
+ * Renders the feature comparison table rows into `#compare-body`.
+ *
+ * @returns {void}
+ */
 function renderTable() {
   const body = $('#compare-body');
   COPY.compare.rows.forEach((row) => {
@@ -283,6 +390,7 @@ function renderTable() {
   });
 }
 
+// Inline brand-style SVG icons owned by migrate (no third-party trademark files loaded from external CDNs).
 const LOGOS = {
   yt: '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#ff2d2d"/><path d="M20 15.5v17l15-8.5z" fill="#fff"/></svg>',
   sp: '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#1db954"/><path d="M15 32V22M24 32V16M33 32V24" stroke="#06210f" stroke-width="3.2" stroke-linecap="round"/></svg>',
@@ -292,6 +400,12 @@ const LOGOS = {
   am: '<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="landing-am" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fb5c74"/><stop offset="1" stop-color="#6b4dff"/></linearGradient></defs><rect width="48" height="48" rx="14" fill="url(#landing-am)"/><path d="M22 14v14.5a4.2 4.2 0 1 1-2.2-3.7V14H30" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
+/**
+ * Populates supported music service tiles inside `#service-grid`.
+ *
+ * @returns {void}
+ * Gotchas: `mark.innerHTML` is safe only because `LOGOS` is a static developer-authored dictionary, never user input.
+ */
 function renderServices() {
   const list = $('#service-grid');
   COPY.services.items.forEach((item) => {
@@ -306,6 +420,11 @@ function renderServices() {
   });
 }
 
+/**
+ * Renders the privacy and control guarantees list inside `#trust-grid`.
+ *
+ * @returns {void}
+ */
 function renderTrust() {
   const list = $('#trust-grid');
   COPY.trust.items.forEach((item) => {
@@ -316,6 +435,11 @@ function renderTrust() {
   });
 }
 
+/**
+ * Renders expandable `<details>` accordion FAQ items inside `#faq-list`.
+ *
+ * @returns {void}
+ */
 function renderFaq() {
   const list = $('#faq-list');
   COPY.faq.items.forEach((item) => {
@@ -326,12 +450,31 @@ function renderFaq() {
   });
 }
 
+// ─────────────────────────────────────────────
+// Interactive hero demo & scene switcher
+// ─────────────────────────────────────────────
+
+/**
+ * Builds one sample track row for the first scene ("Liked songs") of the interactive hero demo.
+ *
+ * @param {{title: string, artist: string}} song - Sample track title and artist.
+ * @param {number} index - Zero-based row index used to cycle art gradient tones.
+ * @returns {HTMLElement} Styled song row element.
+ */
 function songRow(song, index) {
   const row = el('div', 'song-row');
   row.append(el('span', `row-art tone-${['kpop', 'chill', 'de', 'am', 'file'][index % 5]}`, ''), el('b', null, song.title), el('small', null, song.artist));
   return row;
 }
 
+/**
+ * Builds either the "From" or "To" endpoint badge shown above the hero demo card.
+ *
+ * @param {string} label - Direction kicker (`'From'` or `'To'`).
+ * @param {string} logo - Key inside `LOGOS` (e.g., `'yt'`, `'sp'`).
+ * @param {string} name - Service display name.
+ * @returns {HTMLElement} Route endpoint badge element.
+ */
 function routeEnd(label, logo, name) {
   const node = el('div', 'route-end');
   const mark = el('span', 'route-logo');
@@ -340,6 +483,11 @@ function routeEnd(label, logo, name) {
   return node;
 }
 
+/**
+ * Populates the compact service strip in the "How it works" section (`#how-services`).
+ *
+ * @returns {void}
+ */
 function renderHowServices() {
   const list = $('#how-services');
   if (!list) return;
@@ -352,6 +500,12 @@ function renderHowServices() {
   });
 }
 
+/**
+ * Renders the 3-tab interactive sample widget ("Liked songs" -> "Grouped" -> "Migration") inside `#demo`.
+ *
+ * @returns {void}
+ * Gotchas: Attaches internal scene elements onto `host._scenes` so `showScene()` can toggle active state without re-querying DOM children.
+ */
 function renderDemo() {
   const demo = COPY.demo;
   const host = $('#demo');
@@ -409,6 +563,13 @@ function renderDemo() {
 let sceneIndex = 0;
 let sceneTimer = 0;
 
+/**
+ * Switches the hero demo widget to a specific scene tab and optionally resets the auto-advance timer.
+ *
+ * @param {number} index - Zero-based scene index (`0` = Liked songs, `1` = Grouped, `2` = Migration).
+ * @param {boolean} pause - True when triggered by a user click so the auto-cycle timer resets cleanly.
+ * @returns {void}
+ */
 function showScene(index, pause) {
   const host = $('#demo');
   const scenes = host._scenes || [];
@@ -422,6 +583,11 @@ function showScene(index, pause) {
   if (pause) restartTimer();
 }
 
+/**
+ * Restarts the 4.2-second hero demo slideshow timer unless the visitor enabled `prefers-reduced-motion` (OS accessibility setting asking sites not to auto-animate).
+ *
+ * @returns {void}
+ */
 function restartTimer() {
   clearInterval(sceneTimer);
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -429,6 +595,16 @@ function restartTimer() {
   sceneTimer = setInterval(() => showScene(sceneIndex + 1, false), 4200);
 }
 
+// ─────────────────────────────────────────────
+// OAuth redirect bridge & initial page boot
+// ─────────────────────────────────────────────
+
+/**
+ * Forwards OAuth callback parameters (`/?connected=...` or `/?auth=...`) on to `/app`, where the workspace consumes them.
+ *
+ * @returns {void}
+ * Gotchas: Uses `location.replace` so clicking the Back button doesn't bounce back through an intermediate redirect.
+ */
 function forwardAuthReturn() {
   const params = new URLSearchParams(location.search);
   if (params.has('connected') || params.has('auth')) {
@@ -449,5 +625,6 @@ renderTrust();
 renderFaq();
 renderDemo();
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// If animations are disabled for accessibility, jump directly to scene 2 (final "Migration" view) instead of leaving scene 0 frozen.
 showScene(reduceMotion ? 2 : 0, false);
 if (!reduceMotion) restartTimer();

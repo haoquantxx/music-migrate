@@ -1,3 +1,23 @@
+/*
+ * Rule-Based Music Classifier, Vibe Auditor & Smart Playlist Splitter (Node.js)
+ *
+ * Responsibility: Classifies tracks into canonical single-valued `genre`, `emotion`,
+ * `language`, and `country` metadata, audits playlists for vibe/language/country clashes,
+ * non-songs, and duplicate uploads, and enforces guardrails on LLM-generated playlists.
+ *
+ * Role in app: Runs in Node.js (loaded by `server.js` and `ai-provider.js`). Gives every
+ * listener deterministic sorting/auditing with 0 API keys, and double-checks any Hybrid AI plan.
+ *
+ * Main flow:
+ *   1. Load shared rules from `taxonomy.json` and build case-insensitive lookup Maps/Sets.
+ *   2. Canonicalize artist/title text (`canonicalSongKey()`) for cross-upload duplicate detection.
+ *   3. Classify each track (`classifyTrack()`): non-song check -> genre -> script language -> emotion -> strict country rule.
+ *   4. Audit whole playlists (`auditPlaylist()`): regional scope check, vibe-family coherence, and split suggestions.
+ *   5. Build built-in plans (`buildSmartPlaylistPlan()`) or sanitize Hybrid LLM plans (`validateAndEnrichPlan()`).
+ *
+ * Prerequisite concepts: Unicode normalization (NFKD/NFKC), Unicode script blocks, Sets/Maps,
+ * regular expressions, non-obvious sorting domain rules (artist origin vs. vocal language).
+ */
 /**
  * Universal, rule-based music classifier, anti-mistake vibe auditor, and zero-key
  * Smart Playlist Organizer backed by taxonomy.json.
@@ -10,6 +30,10 @@
  *   - Duplicate tracks across alternate uploads
  */
 
+// ─────────────────────────────────────────────
+// Taxonomy loading & rule tables
+// ─────────────────────────────────────────────
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { cleanSearchInputs, parseDurationMs } = require('./catalog-utils');
@@ -17,6 +41,7 @@ const { cleanSearchInputs, parseDurationMs } = require('./catalog-utils');
 const TAXONOMY_PATH = path.join(__dirname, 'taxonomy.json');
 const taxonomy = JSON.parse(fs.readFileSync(TAXONOMY_PATH, 'utf8'));
 
+// Build case-insensitive Map/Set structures once at module startup so auditing 1,000+ tracks stays fast.
 const DIRECT_GENRE_CI = new Map(
   Object.entries(taxonomy.direct_genre_map || {}).map(([k, v]) => [k.toLowerCase(), v])
 );
@@ -34,6 +59,7 @@ for (const bucket of taxonomy.vibe_buckets || []) {
   }
 }
 
+// Ordered specificity table: subgenres & distinctive artists appear BEFORE broad parents (e.g. Phonk / Electro-Swing before House / Pop).
 const GENRE_RULES = [
   ['Phonk', ['phonk', 'phunk', 'montagem', 'automotivo', 'ultra slowed', 'drift phonk']],
   ['Baile Funk', ['baile funk', 'funk carioca', 'mc fioti', 'mc kevinho', 'pedro sampaio']],
@@ -113,6 +139,7 @@ const LATIN_LANG_CUES = [
   ['Polish', ['ż', 'ć', 'ł', 'ń', 'ś', 'ź']],
 ];
 
+// Playlist titles that unambiguously specify artist country scope (vs vocal language scope below).
 const COUNTRY_HINT_TARGETS = new Map([
   ['germany', ['Germany']],
   ['deutschland', ['Germany']],
@@ -161,23 +188,48 @@ const LANGUAGE_HINT_TARGETS = new Map([
   ['uzbek', ['Uzbek', 'Persian', 'Azerbaijani', 'Uyghur', 'Kyrgyz']],
 ]);
 
+// Matches parenthetical release editions like "(2020 Remaster)", "[Radio Edit]", "(Live in Paris)" for dedupe comparison.
 const STRIP_SUFFIX_RE =
   /\s*[\(\[](?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric\s+video|\s+mv)?|lyric\s+video|lyrics|audio|hd|4k|hq|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:original\s+)?radio\s+(?:edit|mix)|single\s+(?:edit|version)|album\s+version|version\s+edit|ao\s+vivo|with\s+band|live(?:\s+(?:at|in|on|from)\s+[^\)\]]+)?|(?:feat\.|ft\.|with)\s+[^\)\]]+|topic|explicit|clean)[\)\]]/gi;
 
+// ─────────────────────────────────────────────
+// Unicode normalization & canonical track keys
+// ─────────────────────────────────────────────
+
+/**
+ * Strips combining diacritical marks using NFKD (Unicode Compatibility Decomposition — turns `"é"` into `"e"` + mark and removes the mark).
+ *
+ * @param {*} text - Input string.
+ * @returns {string} Accent-free text.
+ */
 function foldDiacritics(text) {
   return String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 }
 
+/**
+ * Converts text into lowercase Unicode words/numbers with apostrophes removed so `"L'Amour"` matches `"Lamour"`.
+ *
+ * @param {*} text - Input string.
+ * @returns {string} Cleaned alphanumeric words separated by spaces.
+ */
 function cleanAlnum(text) {
   return foldDiacritics(text)
     .toLowerCase()
+    // Strip straight and curly apostrophes/backticks (e.g. "l'amour" -> "lamour")
     .replace(/['\u2018\u2019`]/g, '')
+    // Replace remaining punctuation with spaces while keeping non-Latin letters (\p{L}) and digits (\p{N})
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/_/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+/**
+ * Extracts the normalized lead artist name before collaboration separators (`,`, `&`, `feat.`, `ft.`, `x`).
+ *
+ * @param {*} artists - Raw artist credits string.
+ * @returns {string} Normalized primary artist token.
+ */
 function primaryArtistToken(artists) {
   const norm = String(artists || '').normalize('NFKC').trim();
   if (!norm) return '';
@@ -188,9 +240,16 @@ function primaryArtistToken(artists) {
   return parts[0] || cleanAlnum(norm);
 }
 
+/**
+ * Repeatedly strips stacked edition tags from the end of a title (e.g., `"Song (Official Video) [2021 Remaster]"` -> `"Song"`).
+ *
+ * @param {*} title - Raw track title.
+ * @returns {string} Clean base title without trailing edition suffixes.
+ */
 function stripEditionNoise(title) {
   let t = String(title || '').normalize('NFKC').trim();
   let prev = null;
+  // Loop until fixed point in case two parenthetical tags were stacked back-to-back.
   while (prev !== t) {
     prev = t;
     t = t.replace(STRIP_SUFFIX_RE, '').trim();
@@ -198,6 +257,13 @@ function stripEditionNoise(title) {
   return t.replace(/\s+-\s+(?:official\s+(?:music\s+)?video|official\s+audio|topic)$/i, '').trim();
 }
 
+/**
+ * Builds a canonical deduplication key (`"<primary-artist>::<base-title>"`) so re-uploads of the same track collide.
+ *
+ * @param {string} artist - Track artist string.
+ * @param {string} title - Track title string.
+ * @returns {string} Canonical duplicate-detection key.
+ */
 function canonicalSongKey(artist, title) {
   const cleaned = cleanSearchInputs({ artist, title });
   const baseTitle = stripEditionNoise(cleaned.title || title);
@@ -206,6 +272,16 @@ function canonicalSongKey(artist, title) {
   return aKey ? `${aKey}::${tKey}` : tKey;
 }
 
+// ─────────────────────────────────────────────
+// Genre, country, language, non-song & emotion classification
+// ─────────────────────────────────────────────
+
+/**
+ * Normalizes noisy genre labels by resolving synonyms and stripping decorative country/mood prefixes (`"Russian Pop"` -> `"Pop"`).
+ *
+ * @param {*} rawGenre - Input genre string (from AI or CSV).
+ * @returns {string} Canonical genre name, or `'Unknown'`.
+ */
 function normalizeGenre(rawGenre) {
   let g = String(rawGenre || '').replace(/\s+/g, ' ').trim();
   if (!g) return 'Unknown';
@@ -227,6 +303,12 @@ function normalizeGenre(rawGenre) {
   return g;
 }
 
+/**
+ * Rejects umbrella region/language labels (`"Latin America"`, `"Chinese"`, `"International"`) that violate the specific-country rule.
+ *
+ * @param {*} country - Candidate artist country label.
+ * @returns {boolean} True if missing, banned region, or grouped with `&` (except genuine country names like Trinidad & Tobago).
+ */
 function isBroadCountry(country) {
   const c = String(country || '').trim();
   if (!c) return true;
@@ -234,17 +316,32 @@ function isBroadCountry(country) {
   return c.includes('&') && c !== 'Trinidad & Tobago' && c !== 'Bosnia & Herzegovina';
 }
 
+/**
+ * Maps a normalized genre to its broader sonic vibe family (`taxonomy.json` `genre_families`) for clash checks.
+ *
+ * @param {string} genre - Raw or canonical genre name.
+ * @returns {string} Vibe family slug, or empty string if unknown.
+ */
 function vibeFamilyForGenre(genre) {
   const g = normalizeGenre(genre);
   if (!g || g === 'Unknown') return '';
   return GENRE_FAMILY_CI.get(g.toLowerCase()) || g.toLowerCase();
 }
 
+/**
+ * Infers likely vocal language from Unicode scripts (Korean before Japanese Kana before Chinese Han) or Latin cues.
+ *
+ * @param {*} text - Track title string.
+ * @returns {string} Inferred language name (e.g., `'Korean'`, `'Japanese'`, `'French'`), or `'Unknown'`.
+ * Gotchas: FIXME: `LATIN_LANG_CUES` checks substring inclusion (`low.includes(cue)`), so short Polish characters or unanchored cues can false-match substrings unless checked with word boundaries.
+ */
 function detectScriptLanguage(text) {
   const s = String(text || '');
   if (!s.trim()) return 'Unknown';
+  // Arabic script block U+0600..U+06FF: distinguish Persian-specific letters (`پ چ ژ گ ک ی`) from Arabic.
   if (/[\u0600-\u06FF]/.test(s)) return /[پچژگکی]/.test(s) ? 'Persian' : 'Arabic';
   if (/[\u0590-\u05FF]/.test(s)) return 'Hebrew';
+  // Check Hangul (\uAC00-\uD7AF) & Kana (\u3040-\u30FF) BEFORE CJK Han (\u4E00-\u9FFF) so Japanese Kanji tracks with Kana don't misclassify as Chinese.
   if (/[\uAC00-\uD7AF]/.test(s)) return 'Korean';
   if (/[\u3040-\u30FF]/.test(s)) return 'Japanese';
   if (/[\u4E00-\u9FFF]/.test(s)) return 'Chinese';
@@ -266,6 +363,12 @@ function detectScriptLanguage(text) {
   return 'Unknown';
 }
 
+/**
+ * Flags non-song YouTube uploads (long live DJ sets over `max_single_song_seconds`, year-stamped mixes, tutorials, interviews).
+ *
+ * @param {object} [track={}] - Normalized track object.
+ * @returns {string|null} Diagnostic non-song reason code, or null if the track looks like a normal song.
+ */
 function detectNonSong(track = {}) {
   const rules = taxonomy.non_song_rules || {};
   const maxSec = Number(rules.max_single_song_seconds || 1200);
@@ -274,6 +377,7 @@ function detectNonSong(track = {}) {
   const title = String(track.title || '');
   const artist = String(track.artist || '');
   if (durSec && durSec > maxSec) return `long_video_${durSec}s_likely_liveset_or_mix`;
+  // Over 12 minutes ending with a 20xx year usually indicates a festival/live set recording (e.g., "Boiler Room 2024").
   if (durSec && durSec > 720 && /\b20\d{2}$/.test(title.trim())) return `long_video_${durSec}s_year_mix_or_set`;
   const combined = `${artist} ${title}`.toLowerCase();
   for (const kw of rules.title_or_artist_keywords || []) {
@@ -282,6 +386,12 @@ function detectNonSong(track = {}) {
   return null;
 }
 
+/**
+ * Matches title/artist/album metadata against the ordered `GENRE_RULES` table when no genre tag exists.
+ *
+ * @param {object} track - Normalized track object.
+ * @returns {string} Matched canonical genre, or `'Unknown'`.
+ */
 function inferGenreFromText(track) {
   const hay = `${track.title || ''} ${track.artist || ''} ${track.album || ''}`.toLowerCase();
   if (/\b(?:instrumental|karaoke|piano cover)\b/.test(hay) && /\b(?:score|ost|theme|symphony|soundtrack)\b/.test(hay)) {
@@ -290,6 +400,7 @@ function inferGenreFromText(track) {
   for (const [genre, kws] of GENRE_RULES) {
     for (const kw of kws) {
       if (kw.length <= 4) {
+        // Short keywords (<=4 chars like "dub", "rap", "mpb", "ost") require word boundaries so "love" doesn't match inside words.
         if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(hay)) return genre;
       } else if (hay.includes(kw)) {
         return genre;
@@ -299,6 +410,13 @@ function inferGenreFromText(track) {
   return 'Unknown';
 }
 
+/**
+ * Infers a single emotional mood tag from genre + title clues when none was supplied.
+ *
+ * @param {string} genre - Canonical genre string.
+ * @param {string} title - Track title.
+ * @returns {string} Valid mood label or `'Unknown'`.
+ */
 function inferEmotionFromText(genre, title) {
   const hay = `${genre === 'Unknown' ? '' : genre} ${title || ''}`.toLowerCase().trim();
   if (!hay) return 'Unknown';
@@ -308,6 +426,12 @@ function inferEmotionFromText(genre, title) {
   return genre && genre !== 'Unknown' ? 'Energetic' : 'Unknown';
 }
 
+/**
+ * Assigns single-valued `genre`, `emotion`, `language`, `country`, `vibeFamily`, and `nonSongReason` to one track.
+ *
+ * @param {object} [track={}] - Track metadata object.
+ * @returns {object} Track classification summary record.
+ */
 function classifyTrack(track = {}) {
   const nonSongReason = detectNonSong(track);
   const titleText = String(track.title || '');
@@ -346,6 +470,16 @@ function classifyTrack(track = {}) {
   };
 }
 
+// ─────────────────────────────────────────────
+// Playlist scope detection & vibe-clash auditor
+// ─────────────────────────────────────────────
+
+/**
+ * Determines whether a playlist name expresses a Country rule (`"France"`), a Vocal Language rule (`"French Mix"`), or neither (`'none'`).
+ *
+ * @param {string} playlistTitle - Playlist name being audited.
+ * @returns {{mode: 'country'|'language'|'none', expectedCountries: Array<string>, expectedLanguages: Array<string>}} Expected rule scope.
+ */
 function resolvePlaylistScope(playlistTitle) {
   const cleaned = cleanAlnum(playlistTitle);
   const tokens = cleaned.split(' ').filter(Boolean);
@@ -355,6 +489,7 @@ function resolvePlaylistScope(playlistTitle) {
   const coreCountryName = coreCountryTokens.join(' ');
   const hasExplicitLangWord = tokens.some((t) => langMod.has(t));
 
+  // Country names stay artist-origin scoped ONLY when explicit language modifiers ("mix", "vocals") aren't present.
   if (coreCountryTokens.length && !hasExplicitLangWord) {
     if (COUNTRY_HINT_TARGETS.has(coreCountryName)) {
       return { mode: 'country', expectedCountries: [...COUNTRY_HINT_TARGETS.get(coreCountryName)], expectedLanguages: [] };
@@ -379,6 +514,14 @@ function resolvePlaylistScope(playlistTitle) {
   return { mode: 'none', expectedCountries: [], expectedLanguages: [] };
 }
 
+/**
+ * Audits an entire playlist for non-songs, duplicates, country mismatches, vocal-language mismatches, and vibe clashes.
+ *
+ * @param {Array<object>} [tracks=[]] - Array of normalized tracks.
+ * @param {string} [playlistTitle=''] - Source playlist name used to infer regional country/language scope.
+ * @param {string} [_preferences=''] - Reserved unused personal preference string.
+ * @returns {object} Detailed audit report `{ healthScore, summary, vibeClashes, languageMismatches, countryMismatches, nonSongs, duplicates, recommendedSplits, tracks }`.
+ */
 function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   const classified = [];
   const classMap = new Map();
@@ -395,6 +538,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
       nonSongs.push({ videoId: vid, title: track.title, artist: track.artist || '', issue: info.nonSongReason });
       continue;
     }
+    // Prefer exact ISRC code for duplicate matching when available; fall back to normalized artist::title key.
     const skey = track.isrc ? `isrc:${track.isrc}` : canonicalSongKey(track.artist, track.title);
     if (skey && seenKeys.has(skey)) {
       duplicates.push({ videoId: vid, duplicateOfVideoId: seenKeys.get(skey), title: track.title, artist: track.artist || '' });
@@ -414,6 +558,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   const nonInstTotal = [...langCounts.values()].reduce((a, b) => a + b, 0);
   const sortedLangs = [...langCounts.entries()].sort((a, b) => b[1] - a[1]);
   const [domLang, domLangCount] = sortedLangs[0] || ['', 0];
+  // Auto-detect an implicit regional playlist only when >=60% (and at least 4 tracks) share one non-English language.
   const dominantNonEnLang = domLang && domLang !== 'English' && nonInstTotal >= 4 && domLangCount / nonInstTotal >= 0.6;
   const isCountryPlaylist = scope.mode === 'country';
   const isLanguagePlaylist = scope.mode === 'language' || (!isCountryPlaylist && dominantNonEnLang);
@@ -423,6 +568,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   const languageMismatches = [];
   const countryMismatches = [];
 
+  // Country rule: tracks in a country playlist follow artist country even if sung in English; language playlists follow vocal language.
   if (isCountryPlaylist && allowedCountries.size) {
     for (const { track, info } of actionable) {
       if (info.country && info.country !== 'Unknown' && !allowedCountries.has(info.country)) {
@@ -463,6 +609,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   );
 
   const vibeClashes = [];
+  // Regional playlists (France, Korea, etc.) intentionally span multiple genres, so skip sonic vibe clash penalties on them.
   if (!isRegional && domFamily && incompatibleFamilies.size && actionable.length >= 4) {
     for (const { track, info } of actionable) {
       if (incompatibleFamilies.has(info.vibeFamily)) {
@@ -485,6 +632,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   const singletons = [];
   for (const { track, info } of actionable) {
     const vid = track.videoId || track.id || '';
+    // FIXME: `duplicates.some(...)` performs an O(N) linear scan inside an O(N) loop -> O(N^2) on large playlists instead of using a prebuilt Set.
     const isDup = duplicates.some((d) => d.videoId === vid);
     if (isDup) continue;
     const bucket = GENRE_BUCKET_BY_GENRE.get(info.genre.toLowerCase());
@@ -499,6 +647,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   const recommendedSplits = [];
   if (bucketGroups.size > 1 || vibeClashes.length > 0) {
     for (const grp of bucketGroups.values()) {
+      // Only suggest splits with at least 2 tracks so isolated singletons don't create 1-song playlists.
       if (grp.trackIds.length >= 2) {
         recommendedSplits.push({
           name: grp.name,
@@ -511,6 +660,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
     }
   }
 
+  // Weighted health deductions (capped at 100): non-songs (-8), language/country (-6), vibe clash (-5), duplicate (-4).
   const penalty = Math.min(
     100,
     nonSongs.length * 8 +
@@ -548,6 +698,18 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
   };
 }
 
+// ─────────────────────────────────────────────
+// Zero-key smart splitter & Hybrid AI plan validator
+// ─────────────────────────────────────────────
+
+/**
+ * Generates coherent playlist suggestions completely offline (0 AI keys) from audit buckets and vocal-language clusters.
+ *
+ * @param {Array<object>} [tracks=[]] - Input playlist tracks.
+ * @param {string} [userRequest=''] - Optional request hint (`"language"`, `"country"`, etc.).
+ * @param {string} [playlistTitle=''] - Original playlist name.
+ * @returns {object} Structured sorting plan matching Hybrid AI output format (`tracks`, `playlists`, `reviewNotes`, `audit`).
+ */
 function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '') {
   const req = String(userRequest || '').toLowerCase();
   const preferLang = /\b(?:language|country|region|separate\s+lang)\b/.test(req) || tracks.length >= 20;
@@ -589,6 +751,7 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
   }
 
   const playlists = [];
+  // Require at least 3 tracks per cluster on larger playlists (>=25 songs) to prevent tiny micro-playlists.
   const minCluster = tracks.length >= 25 ? 3 : 2;
   for (const grp of [...vibeBuckets.values()].sort((a, b) => b.trackIds.length - a.trackIds.length)) {
     if (grp.trackIds.length >= minCluster) {
@@ -618,6 +781,7 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
     }
   }
 
+  // FIXME: Caps final built-in playlist suggestions at 12 (`slice(0, 12)`), which can drop smaller clusters on very diverse 3,000-track libraries.
   const capped = playlists.slice(0, 12);
   return {
     summary: `Built-in Smart Engine analyzed ${tracks.length} tracks: ${capped.length} cohesive playlist(s), ${audit.vibeClashes.length} vibe clash(es) flagged, ${audit.nonSongs.length} non-song(s) & ${audit.duplicates.length} duplicate(s) quarantined.`,
@@ -631,6 +795,15 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
   };
 }
 
+/**
+ * Post-validates LLM-generated tags and playlist proposals against strict taxonomy, duplicate, non-song, and vibe-separation rules.
+ *
+ * @param {object} rawPlan - Merged LLM output from `ai-provider.js`.
+ * @param {Array<object>} sourceTracks - Original playlist track list.
+ * @param {string} [playlistTitle=''] - Original source playlist title.
+ * @returns {object} Guardrail-verified plan with final `audit` report attached.
+ * Gotchas: FIXME: Uses `enrichedTracks.find(...)` inside loops below (`O(N^2)`) instead of a `Map`, and slices `cleanPlaylists` at 12 groups.
+ */
 function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
   const trackById = new Map(sourceTracks.map((t) => [t.videoId || t.id || '', t]));
   const reviewNotes = [...(rawPlan.reviewNotes || [])];
@@ -661,6 +834,7 @@ function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
     const filteredIds = (pl.trackIds || []).filter((id) => !dupSet.has(id) && !nsSet.has(id));
     if (!filteredIds.length) continue;
 
+    // If an AI proposed one catch-all playlist that mixes incompatible vibes, auto-split it along `recommendedSplits`.
     if (plAudit.vibeClashes.length > 0 && plAudit.recommendedSplits.length > 1) {
       for (const split of plAudit.recommendedSplits) {
         cleanPlaylists.push({

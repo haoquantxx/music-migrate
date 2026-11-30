@@ -1,13 +1,51 @@
+/*
+ * Supabase Postgres Persistence Adapter (Node.js)
+ *
+ * Responsibility: Persists shared Spotify/Deezer search caches, Spotify quota cooldowns,
+ * migration checkpoints, transfer/rollback history, user playlists, sorting logs, preferences,
+ * and connected service labels to Supabase Postgres over REST.
+ *
+ * Role in app: Runs strictly in Node.js (`server.js` and `auth.js`). Keeps server secrets
+ * (`SUPABASE_SECRET_KEY`, `SUPABASE_ANON_KEY`) on the server and transparently drops to
+ * no-ops returning `null`/`false` when Supabase is not configured so local-only mode keeps working.
+ *
+ * Main flow:
+ *   1. Identify caller via `actingUser()` (`AsyncLocalStorage` session user or explicit argument).
+ *   2. Build authenticated PostgREST (HTTP API translating REST calls directly into SQL) requests
+ *      inside `rest()` using either the user's JWT (subject to Postgres RLS) or the server secret key.
+ *   3. Expose repository methods for caches, transfers, quotas, checkpoints, playlists, preferences, and links.
+ *
+ * Prerequisite concepts: PostgREST, Postgres Row-Level Security (RLS — per-row access policies enforced
+ * using `auth.uid()`), UUIDs, SHA-256 session ID hashing, `on_conflict` upserts, and JWTs.
+ */
+
+// ─────────────────────────────────────────────
+// Imports & caller identity helpers
+// ─────────────────────────────────────────────
+
 const crypto = require('node:crypto');
 const { currentSession } = require('./request-context');
 
+/**
+ * Hashes the raw browser cookie session ID with SHA-256 before storing or querying in Supabase so cookie secrets never sit in DB columns.
+ *
+ * @param {string} sessionId - Random session identifier from `migrate_sid` cookie.
+ * @returns {string} 32-character hex digest (`hashSessionId`).
+ */
 function hashSessionId(sessionId) {
   return crypto.createHash('sha256').update(String(sessionId || '')).digest('hex').slice(0, 32);
 }
 
+/**
+ * Validates and extracts a `{ id, accessToken }` actor only when `id` is a well-formed UUID (128-bit hex user ID).
+ *
+ * @param {object|null} user - Candidate user object.
+ * @returns {{id: string, accessToken: string}|null} Validated actor, or null for guests/malformed IDs.
+ */
 function normalizeActor(user) {
   if (!user) return null;
   const id = String(user.id || user.userId || '').trim();
+  // Match canonical 8-4-4-4-12 UUID format (e.g., "550e8400-e29b-41d4-a716-446655440000")
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null;
   return {
     id,
@@ -15,19 +53,40 @@ function normalizeActor(user) {
   };
 }
 
+/**
+ * Resolves the active signed-in actor either from an explicit parameter or from the current request's AsyncLocalStorage session.
+ *
+ * @param {object|null} [explicit] - Optional explicit user override (used primarily in unit tests).
+ * @returns {{id: string, accessToken: string}|null} Active validated actor, or null when running as a guest.
+ */
 function actingUser(explicit) {
   return normalizeActor(explicit) || normalizeActor(currentSession()?.user);
 }
+
+// ─────────────────────────────────────────────
+// Supabase repository factory & PostgREST client
+// ─────────────────────────────────────────────
 
 /**
  * Zero-dependency Supabase PostgREST persistence adapter for migrate.
  * Uses Node's built-in fetch against `${SUPABASE_URL}/rest/v1/*` with SUPABASE_SERVICE_ROLE_KEY.
  * OAuth tokens stay strictly in server RAM; Supabase persists shared match caches,
  * transfer/rollback history, quota cooldowns, and partial migration checkpoints.
+ *
+ * Pattern: Repository factory returning isolated data-access helpers with graceful local fallback.
+ *
+ * @param {object} [options={}] - Optional overrides (`url`, `serviceRoleKey`, `anonKey`) for testing.
+ * @returns {object} Persistence API object containing status and CRUD helpers.
+ * Gotchas: FIXME: `rest()` uses a 6-second timeout with no retry on transient 502/503/504 responses.
  */
 function createSupabaseStore(options = {}) {
   let lastWarnAt = 0;
 
+  /**
+   * Reads Supabase URL, secret/service-role key, and publishable anon key dynamically from options or `process.env`.
+   *
+   * @returns {{baseUrl: string, key: string, anonKey: string, configured: boolean}} Current Supabase config.
+   */
   function getConfig() {
     const rawUrl = options.url !== undefined ? options.url : process.env.SUPABASE_URL;
     const rawKey =
@@ -41,6 +100,13 @@ function createSupabaseStore(options = {}) {
     return { baseUrl, key, anonKey, configured: Boolean(baseUrl && key) };
   }
 
+  /**
+   * Throttles warning logs to at most once every 30 seconds so an offline Supabase outage doesn't flood stdout.
+   *
+   * @param {string} label - Failing repository method name.
+   * @param {*} error - Caught Error or reason.
+   * @returns {void}
+   */
   function warnOnce(label, error) {
     if (Date.now() - lastWarnAt > 30000) {
       lastWarnAt = Date.now();
@@ -48,6 +114,15 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Executes one PostgREST HTTP call against Supabase using either user JWT (`anonKey + Bearer`) or server secret key.
+   *
+   * @param {string} pathname - Table + PostgREST query string (e.g. `'user_playlists?user_id=eq....'`).
+   * @param {object} [fetchOpts={}] - Fetch method, headers, and body.
+   * @param {object|null} [actor=null] - Signed-in user `{ id, accessToken }` when invoking per-user RLS endpoints.
+   * @returns {Promise<*>} Decoded JSON response array/object, `null` on empty body (`return=minimal`), or `null` when unconfigured.
+   * Gotchas: Modern `sb_secret_...` / `sb_publishable_...` opaque keys are NOT JWTs (JSON Web Tokens — 3 dot-separated segments) and must ONLY go in `apikey`, never `Authorization: Bearer ...`.
+   */
   async function rest(pathname, fetchOpts = {}, actor = null) {
     const { baseUrl, key, anonKey, configured } = getConfig();
     if (!configured) return null;
@@ -62,6 +137,7 @@ function createSupabaseStore(options = {}) {
       signal: AbortSignal.timeout(6000),
       headers: {
         apikey: apiKey,
+        // When `actor` has a Supabase Auth JWT, send it in Authorization so Postgres RLS enforces `auth.uid() = user_id`.
         ...(useUser ? { Authorization: `Bearer ${userToken}` } : isJwtKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         ...(fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
         ...fetchOpts.headers,
@@ -75,6 +151,11 @@ function createSupabaseStore(options = {}) {
     return text ? JSON.parse(text) : null;
   }
 
+  /**
+   * Returns safe database readiness status (`configured`, hostname, backend label) without leaking keys.
+   *
+   * @returns {{configured: boolean, host: string|null, backend: string}} Database status summary.
+   */
   function getStatus() {
     const { baseUrl, configured } = getConfig();
     let host = null;
@@ -92,6 +173,17 @@ function createSupabaseStore(options = {}) {
     };
   }
 
+  // ─────────────────────────────────────────────
+  // Global track match cache operations
+  // ─────────────────────────────────────────────
+
+  /**
+   * Preloads up to `limit` most recent global track-match cache entries from Postgres into the server's RAM `Map`.
+   *
+   * @param {Map} targetMap - In-memory `persistentSpotifyCache` map to hydrate.
+   * @param {number} [limit=800] - Maximum recent rows to load on startup.
+   * @returns {Promise<number>} Count of newly hydrated cache entries.
+   */
   async function warmCache(targetMap, limit = 800) {
     if (!getConfig().configured || !targetMap) return 0;
     try {
@@ -113,6 +205,12 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Fetches one cached track-match payload by `cacheKey` from Postgres when missing from RAM/disk.
+   *
+   * @param {string} cacheKey - Canonical track lookup key.
+   * @returns {Promise<object|null>} Stored search/enrichment payload, or null on cache miss/error.
+   */
   async function getCachedEntry(cacheKey) {
     if (!getConfig().configured || !cacheKey) return null;
     try {
@@ -126,6 +224,15 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Inserts or updates one entry in the shared global `track_match_cache` table (`on_conflict=cache_key` upsert).
+   *
+   * @param {string} cacheKey - Unique cache key string.
+   * @param {string} [kind='spotify'] - Cache type (`'spotify'` or `'deezer_meta'`).
+   * @param {object} payload - Cached search results or ISRC metadata.
+   * @param {object} [meta={}] - Indexed columns `{ isrc, titleNorm, artistNorm }` for debugging/queries.
+   * @returns {Promise<boolean>} True if saved cleanly, false on unconfigured/failure.
+   */
   async function upsertCacheEntry(cacheKey, kind, payload, meta = {}) {
     if (!getConfig().configured || !cacheKey) return false;
     try {
@@ -149,6 +256,18 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  // ─────────────────────────────────────────────
+  // Transfer history & rollback records
+  // ─────────────────────────────────────────────
+
+  /**
+   * Persists a completed playlist transfer transaction so Undo rollback and History survive restarts.
+   *
+   * @param {string} sessionId - Active browser session ID (hashed before storing).
+   * @param {object} tx - Transaction record `{ txId, destination, action, playlistId, playlistName, url, addedUris, addedCount, skippedExisting }`.
+   * @param {object|null} [user] - Optional explicit user override; otherwise inferred via `actingUser()`.
+   * @returns {Promise<boolean>} True when persisted cleanly.
+   */
   async function recordTransfer(sessionId, tx, user) {
     if (!getConfig().configured || !sessionId || !tx?.txId) return false;
     const actor = actingUser(user);
@@ -179,6 +298,14 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Lists transfer transactions scoped strictly to `user_id` (signed-in) or hashed `session_id` (guest).
+   *
+   * @param {string} sessionId - Browser session ID.
+   * @param {number} [limit=100] - Max rows to fetch newest-first.
+   * @param {object|null} [user] - Optional explicit user override.
+   * @returns {Promise<Array<object>|null>} List of transfer records, or null when unconfigured/failed.
+   */
   async function listTransfers(sessionId, limit = 100, user) {
     if (!getConfig().configured || !sessionId) return null;
     const actor = actingUser(user);
@@ -212,6 +339,14 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Finds one transfer transaction by `txId` scoped to the active user/session so another user cannot roll it back.
+   *
+   * @param {string} txId - Transfer ID.
+   * @param {string} sessionId - Active browser session ID.
+   * @param {object|null} [user] - Optional explicit user override.
+   * @returns {Promise<object|null>} Matching transfer transaction, or null if absent.
+   */
   async function findTransfer(txId, sessionId, user) {
     if (!getConfig().configured || !txId || !sessionId) return null;
     const actor = actingUser(user);
@@ -246,6 +381,14 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Marks an existing transfer transaction row as `rolled_back: true` using HTTP PATCH.
+   *
+   * @param {string} txId - Transfer transaction ID.
+   * @param {string} sessionId - Active browser session ID.
+   * @param {object|null} [user] - Optional explicit user override.
+   * @returns {Promise<boolean>} True if updated cleanly.
+   */
   async function markRolledBack(txId, sessionId, user) {
     if (!getConfig().configured || !txId || !sessionId) return false;
     const actor = actingUser(user);
@@ -270,6 +413,16 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  // ─────────────────────────────────────────────
+  // Spotify quota cooldown persistence
+  // ─────────────────────────────────────────────
+
+  /**
+   * Loads active (unexpired) per-Client-ID Spotify quota block timestamps into the server's in-memory `quotaMap`.
+   *
+   * @param {Map} quotaMap - Server `spotifyQuotaByClient` map to update.
+   * @returns {Promise<number>} Number of active quota cooldowns loaded.
+   */
   async function loadQuotaStates(quotaMap) {
     if (!getConfig().configured || !quotaMap) return 0;
     try {
@@ -292,6 +445,20 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Saves a Spotify quota `quotaResetAt` epoch timestamp for `clientId` so server restarts respect ongoing 429 bans.
+   *
+   * @param {string|null} clientId - Spotify Client ID (or empty/null for `__default__`).
+   * @param {number} quotaResetAt - Unix epoch timestamp in milliseconds when Spotify allows writes again.
+   * @returns {Promise<boolean>} True if saved cleanly.
+   */
+  /**
+   * Saves a Spotify quota `quotaResetAt` epoch timestamp for `clientId` so server restarts respect ongoing 429 bans.
+   *
+   * @param {string|null} clientId - Spotify Client ID (or empty/null for `__default__`).
+   * @param {number} quotaResetAt - Unix epoch timestamp in milliseconds when Spotify allows writes again.
+   * @returns {Promise<boolean>} True if saved cleanly.
+   */
   async function saveQuotaReset(clientId, quotaResetAt) {
     if (!getConfig().configured) return false;
     const key = clientId || '__default__';
@@ -312,12 +479,25 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  // ─────────────────────────────────────────────
+  // Mid-playlist migration checkpoints
+  // ─────────────────────────────────────────────
+
+  /**
+   * Saves partial matching progress when Spotify quota interrupts a large playlist mid-way.
+   *
+   * @param {string} sessionId - Browser session ID.
+   * @param {object} checkpoint - Partial match state `{ source, playlistId, title, destination, tracks, totalSourceTracks, stoppedAtIndex }`.
+   * @param {object|null} [user] - Optional explicit user override; relies on `AsyncLocalStorage` otherwise.
+   * @returns {Promise<boolean>} True if saved cleanly.
+   */
   async function saveCheckpoint(sessionId, checkpoint, user) {
     if (!getConfig().configured || !sessionId || !checkpoint?.playlistId) return false;
     const actor = actingUser(user);
     const sid = hashSessionId(sessionId);
     const scope = actor?.id || sid;
     const rawKey = checkpoint.checkpointKey || `${checkpoint.destination}:${checkpoint.source}:${checkpoint.playlistId}`;
+    // Namespace checkpoint key with `user_id` (or hashed `session_id`) so two listeners matching the same public playlist never collide.
     const ckKey = rawKey.startsWith(`${scope}:`) ? rawKey : `${scope}:${rawKey}`;
     try {
       await rest('migration_checkpoints?on_conflict=checkpoint_key', {
@@ -344,6 +524,14 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Lists resumable checkpoints belonging to the active user/session, stripping the internal key scope prefix.
+   *
+   * @param {string} sessionId - Browser session ID.
+   * @param {number} [limit=20] - Maximum checkpoints to return.
+   * @param {object|null} [user] - Optional explicit user override.
+   * @returns {Promise<Array<object>|null>} Formatted checkpoint objects, or null when unconfigured/failed.
+   */
   async function listCheckpoints(sessionId, limit = 20, user) {
     if (!getConfig().configured || !sessionId) return null;
     const actor = actingUser(user);
@@ -381,6 +569,14 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Deletes a completed or manually dismissed checkpoint scoped to the caller's user/session.
+   *
+   * @param {string} checkpointKey - Unscoped checkpoint key (`"dest:source:playlistId"`).
+   * @param {string} sessionId - Browser session ID.
+   * @param {object|null} [user] - Optional explicit user override.
+   * @returns {Promise<boolean>} True if deleted cleanly.
+   */
   async function deleteCheckpoint(checkpointKey, sessionId, user) {
     if (!getConfig().configured || !checkpointKey || !sessionId) return false;
     const actor = actingUser(user);
@@ -406,6 +602,18 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  // ─────────────────────────────────────────────
+  // Per-user playlists, sort logs, preferences & connected service labels
+  // ─────────────────────────────────────────────
+
+  /**
+   * Upserts an imported or smart-sorted playlist into Postgres for a signed-in user (`user_playlists`).
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @param {object} playlist - Playlist object `{ id, source, title, tracks }`.
+   * @returns {Promise<boolean>} True if persisted; false for guests or errors.
+   * Gotchas: FIXME: Silently slices `playlist.tracks` at `2000` rows, truncating larger imported libraries (`3000+` tracks).
+   */
   async function savePlaylist(user, playlist) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor || !playlist?.id) return false;
@@ -429,6 +637,13 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Loads saved workspace playlists belonging strictly to the signed-in user (`user_playlists`).
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @param {number} [limit=100] - Maximum saved playlists to load.
+   * @returns {Promise<Array<object>|null>} List of `{ id, source, title, tracks }`, or null for guests/errors.
+   */
   async function listPlaylists(user, limit = 100) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor) return null;
@@ -451,6 +666,13 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Appends a sorting/audit summary event (`audit`, `suggest`, or `apply`) into `sort_results` for a signed-in user.
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @param {object} result - Sort summary `{ id, source, playlistId, playlistTitle, kind, payload }`.
+   * @returns {Promise<boolean>} True if saved cleanly.
+   */
   async function saveSortResult(user, result) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor || !result?.kind) return false;
@@ -459,6 +681,7 @@ function createSupabaseStore(options = {}) {
         method: 'POST',
         headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
+          // base64url (URL-safe base64 without `+`, `/`, or `=`) gives a compact unique record ID when none was supplied.
           id: result.id || crypto.randomBytes(9).toString('base64url'),
           user_id: actor.id,
           source: String(result.source || '').slice(0, 40),
@@ -475,6 +698,12 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Fetches the signed-in user's personal AI sorting preferences (`user_preferences`).
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @returns {Promise<string>} Preference prompt text, or empty string if unset/guest.
+   */
   async function getPreferences(user) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor) return '';
@@ -491,6 +720,13 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Saves up to 8,000 characters of personal sorting preferences for the signed-in user.
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @param {string} text - Listener sorting rules text.
+   * @returns {Promise<boolean>} True if saved cleanly.
+   */
   async function savePreferences(user, text) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor) return false;
@@ -511,6 +747,13 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Stores display-only connected service labels (never OAuth tokens) in `user_service_links` for a signed-in user.
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @param {{provider: string, accountLabel?: string, externalId?: string}} link - Service label descriptor.
+   * @returns {Promise<boolean>} True if upserted cleanly.
+   */
   async function saveServiceLink(user, link) {
     const actor = actingUser(user);
     const provider = link?.provider === 'google' ? 'youtube' : link?.provider;
@@ -534,6 +777,12 @@ function createSupabaseStore(options = {}) {
     }
   }
 
+  /**
+   * Lists a signed-in user's previously connected streaming service labels (`{ spotify, youtube, apple }`).
+   *
+   * @param {object|null} user - Signed-in user record.
+   * @returns {Promise<object>} Map of provider name to account label string.
+   */
   async function listServiceLinks(user) {
     const actor = actingUser(user);
     if (!getConfig().configured || !actor) return {};

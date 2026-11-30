@@ -1,11 +1,38 @@
+/*
+ * Email Account Authentication & Security Gatekeeper (Node.js)
+ *
+ * Responsibility: Powers Supabase Auth email sign-up, sign-in, sign-out, confirmation links,
+ * password resets, HttpOnly cookie sessions (`mm_at`, `mm_rt`), CSRF protection (`mm_csrf`),
+ * IP rate limiting, and per-user data isolation hooks.
+ *
+ * Role in app: Runs in Node.js and acts as pre-route middleware (`beforeRoute()`) invoked at the
+ * top of every HTTP request in `server.js`, binding a verified user onto the request session.
+ *
+ * Main flow:
+ *   1. Read HttpOnly access/refresh cookies and resolve or renew Supabase Auth sessions (`resolveUser()`).
+ *   2. Bind per-user preferences, playlists, and saved service links (`bindUser()`) and wipe stale
+ *      OAuth/RAM state cleanly whenever switching between signed-in users (`clearUserState()`).
+ *   3. Handle `/auth/confirm` and `/api/auth/*` endpoints (`handleSignup`, `handleSignin`, etc.).
+ *   4. Enforce CSRF verification on POST/PUT/DELETE and block unauthenticated callers on `PROTECTED` routes.
+ *
+ * Prerequisite concepts: HttpOnly / Secure / SameSite cookies, CSRF tokens, rate limiting (HTTP 429),
+ * constant-time string comparison (timing attacks), Open Redirects, UUIDs, and Supabase Auth REST APIs.
+ */
+
+// ─────────────────────────────────────────────
+// Imports, security constants & test hooks
+// ─────────────────────────────────────────────
+
 const crypto = require('node:crypto');
 const { currentSession } = require('./request-context');
 
 const MIN_PASSWORD_LENGTH = 8;
+// 72-byte ceiling matches bcrypt's maximum significant password length in Supabase Auth.
 const MAX_PASSWORD_LENGTH = 72;
 const ACCESS_COOKIE = 'mm_at';
 const REFRESH_COOKIE = 'mm_rt';
 const CSRF_COOKIE = 'mm_csrf';
+// Identical generic responses prevent email enumeration (stop attackers probing which emails have accounts).
 const GENERIC_SIGNIN = 'Email or password is incorrect.';
 const GENERIC_SIGNUP = 'Check your email for a confirmation link. If you already have an account, sign in.';
 const GENERIC_FORGOT = 'If an account exists for that email, we sent password reset instructions.';
@@ -23,6 +50,8 @@ const DEFAULT_LIMITS = {
   exchange: { limit: 10, windowMs: 15 * 60 * 1000 },
 };
 
+// Routes that require an authenticated `migrate` email account (guests still keep local CSV import & sort).
+// FIXME: `'GET /api/apple/developer-token'` is listed here, though `server.js` now rejects GET with 405 before serving a token.
 const PROTECTED = new Set([
   'GET /api/history',
   'POST /api/transfer',
@@ -41,18 +70,45 @@ const PROTECTED = new Set([
 
 let fetchOverride = null;
 
+/**
+ * Dependency-injection hook allowing tests to stub Supabase Auth network requests without hitting real servers.
+ *
+ * @param {Function|null} fn - Mock `fetch` implementation, or null to restore `global.fetch`.
+ * @returns {void}
+ */
 function setFetchForTests(fn) {
   fetchOverride = typeof fn === 'function' ? fn : null;
 }
 
+/**
+ * Returns either the active test `fetch` mock or Node's built-in `global.fetch`.
+ *
+ * @returns {Function} Fetch function to call Supabase Auth endpoints.
+ */
 function getFetch() {
   return fetchOverride || global.fetch;
 }
 
+// ─────────────────────────────────────────────
+// Crypto, cookie, IP & validation utilities
+// ─────────────────────────────────────────────
+
+/**
+ * Generates a cryptographically strong random base64url string for CSRF tokens.
+ *
+ * @param {number} [size=32] - Number of random bytes to draw before encoding.
+ * @returns {string} URL-safe random token (`base64url` — base64 without `+`, `/`, or `=`).
+ */
 function randomToken(size = 32) {
   return crypto.randomBytes(size).toString('base64url');
 }
 
+/**
+ * Parses a raw HTTP `Cookie` request header into a key-value map.
+ *
+ * @param {string} [header=''] - Raw `req.headers.cookie` string.
+ * @returns {object} Map of cookie names to raw cookie values.
+ */
 function parseCookies(header = '') {
   const out = {};
   String(header || '').split(';').forEach((part) => {
@@ -66,29 +122,58 @@ function parseCookies(header = '') {
   return out;
 }
 
+/**
+ * Constant-time string equality check (`timingSafeEqual`) preventing timing side-channel leaks on CSRF tokens.
+ *
+ * @param {string} left - Presented token from request header.
+ * @param {string} right - Expected token from cookie.
+ * @returns {boolean} True only if both strings match byte-for-byte.
+ */
 function timingSafeEqualString(left, right) {
   const a = Buffer.from(String(left || ''));
   const b = Buffer.from(String(right || ''));
   if (a.length !== b.length) {
+    // Still run timingSafeEqual against itself on length mismatch so branch duration stays uniform.
     crypto.timingSafeEqual(a, a);
     return false;
   }
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Extracts caller IP address for rate-limiting, trusting `X-Forwarded-For` only when `TRUST_PROXY=1`.
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+ * @returns {string} IPv4/IPv6 client address string or `'unknown'`.
+ */
 function clientIp(req) {
   const remote = req.socket?.remoteAddress || 'unknown';
   const trust = process.env.TRUST_PROXY === '1';
+  // Ignore spoofable X-Forwarded-For headers when no reverse proxy is explicitly trusted.
   if (!trust) return remote;
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   if (forwarded && /^[0-9a-fA-F:.]+$/.test(forwarded)) return forwarded;
   return remote;
 }
 
+/**
+ * Returns the configured canonical site origin without any trailing slash.
+ *
+ * @returns {string} Base application URL (defaults to `'http://127.0.0.1:8787'`).
+ */
 function appBase() {
   return String(process.env.APP_BASE_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 }
 
+/**
+ * Formats a `Set-Cookie` header value with security flags (`HttpOnly`, `SameSite=Lax`, `Secure`, `Max-Age`).
+ *
+ * @param {string} name - Cookie name.
+ * @param {string} value - Cookie value.
+ * @param {{maxAge?: number, httpOnly?: boolean}} opts - Expiration seconds and `HttpOnly` (hides cookie from `document.cookie` to protect against XSS).
+ * @returns {string} Formatted `Set-Cookie` header string.
+ * Gotchas: FIXME: Hardcodes `Secure`, which works on `https://` and `http://127.0.0.1`, but browsers reject `Secure` cookies over plain HTTP on remote/LAN hostnames.
+ */
 function serializeCookie(name, value, { maxAge, httpOnly }) {
   const parts = [`${name}=${value}`, 'Path=/', 'SameSite=Lax', 'Secure'];
   if (httpOnly) parts.push('HttpOnly');
@@ -96,6 +181,13 @@ function serializeCookie(name, value, { maxAge, httpOnly }) {
   return parts.join('; ');
 }
 
+/**
+ * Appends one or more `Set-Cookie` values onto `res` without overwriting cookies set earlier in the request (`migrate_sid`).
+ *
+ * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+ * @param {Array<string>} cookies - Serialized cookie header strings.
+ * @returns {void}
+ */
 function appendCookies(res, cookies) {
   const prev = res.getHeader('Set-Cookie');
   const list = prev ? (Array.isArray(prev) ? prev.slice() : [String(prev)]) : [];
@@ -103,6 +195,12 @@ function appendCookies(res, cookies) {
   if (list.length) res.setHeader('Set-Cookie', list);
 }
 
+/**
+ * Expires both `mm_at` and `mm_rt` HttpOnly auth cookies immediately (`Max-Age=0`).
+ *
+ * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+ * @returns {void}
+ */
 function clearAuthCookies(res) {
   appendCookies(res, [
     serializeCookie(ACCESS_COOKIE, '', { maxAge: 0, httpOnly: true }),
@@ -110,16 +208,32 @@ function clearAuthCookies(res) {
   ]);
 }
 
+/**
+ * Reads Supabase project URL and publishable anon key needed for browser-account auth calls.
+ *
+ * @returns {{url: string, anonKey: string, configured: boolean}} Auth configuration flags.
+ */
 function authConfig() {
   const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const anonKey = String(process.env.SUPABASE_ANON_KEY || '').trim();
   return { url, anonKey, configured: Boolean(url && anonKey) };
 }
 
+/**
+ * Convenience helper reporting whether Supabase email auth is configured on this server.
+ *
+ * @returns {boolean} True when both `SUPABASE_URL` and `SUPABASE_ANON_KEY` are present.
+ */
 function accountsConfigured() {
   return authConfig().configured;
 }
 
+/**
+ * Computes effective auth rate-limit buckets, allowing tests/ops overrides via env (`MIGRATE_AUTH_SIGNIN_LIMIT`).
+ *
+ * @param {object} [overrides={}] - Per-endpoint rate limit overrides.
+ * @returns {object} Effective `{ signup, signin, forgot, verify, reset, refresh, exchange }` limits.
+ */
 function limitsFromEnv(overrides = {}) {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
   const signinLimit = Number(process.env.MIGRATE_AUTH_SIGNIN_LIMIT);
@@ -127,8 +241,21 @@ function limitsFromEnv(overrides = {}) {
   return limits;
 }
 
+/**
+ * Pattern: In-memory fixed-window rate limiter factory keyed by `<action>:<clientIp>`.
+ *
+ * @returns {{consume: Function, buckets: Map}} Rate limiter instance.
+ * Gotchas: FIXME: Limits live in process memory, so counters reset on server restarts and aren't shared across multiple server processes.
+ */
 function createRateLimiter() {
   const buckets = new Map();
+  /**
+   * Increments the request counter for `key` and reports whether `rule.limit` was exceeded.
+   *
+   * @param {string} key - Bucket identifier (`"signin:127.0.0.1"`).
+   * @param {{limit: number, windowMs: number}} rule - Allowed hits and window duration.
+   * @returns {{ok: boolean, retryAfter: number}} Decision and retry delay in whole seconds.
+   */
   function consume(key, rule) {
     const now = Date.now();
     let bucket = buckets.get(key);
@@ -137,6 +264,7 @@ function createRateLimiter() {
       buckets.set(key, bucket);
     }
     bucket.count += 1;
+    // Prune expired buckets once map size crosses 5,000 keys to prevent unbounded RAM growth under abuse.
     if (buckets.size > 5000) {
       for (const [name, value] of buckets) {
         if (now - value.start >= value.windowMs) buckets.delete(name);
@@ -150,27 +278,58 @@ function createRateLimiter() {
   return { consume, buckets };
 }
 
+/**
+ * Checks whether a value matches RFC UUID hex formatting.
+ *
+ * @param {*} value - Candidate user ID string.
+ * @returns {boolean} True when valid UUID.
+ */
 function isUuid(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
 }
 
+/**
+ * Strips sensitive IDs/tokens before returning user info to the browser.
+ *
+ * @param {object|null} user - Internal user session record.
+ * @returns {{email: string}|null} Minimal public user descriptor.
+ */
 function publicUser(user) {
   if (!user?.email) return null;
   return { email: String(user.email) };
 }
 
+/**
+ * Selects which AI preference rules apply: user DB preferences for signed-in users, empty string when auth is enabled for guests (never the owner's local file), or local fallback otherwise.
+ *
+ * @param {object|null} session - Active session object.
+ * @returns {{preferences?: string}} Options object passed into `ai-provider.js`.
+ */
 function aiPreferenceOptions(session) {
   if (session?.user) return { preferences: session.user.preferences || '' };
   if (accountsConfigured()) return { preferences: '' };
   return {};
 }
 
+/**
+ * Guards `?next=` post-login redirect URLs against Open Redirect phishing attacks (allows only local `/path` routes).
+ *
+ * @param {*} value - Raw `next` query value.
+ * @returns {string} Safe local redirect path (`'/'` fallback if unsafe).
+ */
 function safeNext(value) {
   const raw = String(value || '');
+  // Reject protocol-relative `//evil.com`, backslashes `/\evil.com`, or full `https://` URLs.
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || raw.includes('://')) return '/';
   return raw;
 }
 
+/**
+ * Normalizes and validates an email address string.
+ *
+ * @param {*} value - Raw email input.
+ * @returns {string} Lowercase email string, or empty string if invalid/too long (> 254 chars).
+ */
 function validEmail(value) {
   const email = String(value || '').trim().toLowerCase();
   if (!email || email.length > 254) return '';
@@ -178,6 +337,12 @@ function validEmail(value) {
   return email;
 }
 
+/**
+ * Enforces minimum and maximum password length boundaries.
+ *
+ * @param {*} password - Raw password input.
+ * @returns {string} Error message if invalid, or empty string when acceptable.
+ */
 function passwordError(password) {
   const value = String(password || '');
   if (value.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
@@ -185,6 +350,14 @@ function passwordError(password) {
   return '';
 }
 
+/**
+ * Streams and parses a size-bounded JSON request body (throws HTTP 413 if oversized, 400 if invalid JSON).
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+ * @param {number} [maxBytes=20000] - Payload size ceiling.
+ * @returns {Promise<object>} Parsed JSON body or `{}` when empty.
+ * Gotchas: FIXME: Compares UTF-16 string `.length` against `maxBytes` instead of `Buffer.byteLength`, so multi-byte UTF-8 payloads can slightly exceed `maxBytes`.
+ */
 async function readJson(req, maxBytes = 20_000) {
   let raw = '';
   for await (const chunk of req) {
@@ -205,16 +378,40 @@ async function readJson(req, maxBytes = 20_000) {
   }
 }
 
+// ─────────────────────────────────────────────
+// Auth middleware factory & Supabase GoTrue helpers
+// ─────────────────────────────────────────────
+
+/**
+ * Creates the server authentication controller bound to an optional persistence store (`supabase-store.js`).
+ *
+ * @param {object} [options={}] - `{ store, limits }` configuration.
+ * @returns {object} Auth controller exposing `beforeRoute`, helpers, and constants.
+ */
 function createAuth(options = {}) {
   const store = options.store || null;
   const limiter = createRateLimiter();
   const limits = limitsFromEnv(options.limits || {});
 
+  /**
+   * Consumes one rate-limit token for the named auth endpoint keyed by caller IP.
+   *
+   * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+   * @param {string} name - Rate-limit bucket name (`'signin'`, `'signup'`, etc.).
+   * @returns {{ok: boolean, retryAfter: number}} Rate limit check result.
+   */
   function limit(req, name) {
     const rule = limits[name] || DEFAULT_LIMITS.signin;
     return limiter.consume(`${name}:${clientIp(req)}`, rule);
   }
 
+  /**
+   * Sends a server-side request to Supabase Auth (`/auth/v1/*`) with the project anon key and optional user access token.
+   *
+   * @param {string} pathname - GoTrue endpoint path (`'signup'`, `'user'`, `'token?grant_type=password'`, etc.).
+   * @param {{method?: string, body?: object, accessToken?: string}} [opts={}] - HTTP options.
+   * @returns {Promise<{ok: boolean, status: number, data: object}>} Normalized response wrapper.
+   */
   async function authFetch(pathname, { method = 'POST', body, accessToken } = {}) {
     const { url, anonKey, configured } = authConfig();
     if (!configured) {
@@ -224,6 +421,7 @@ function createAuth(options = {}) {
     }
     const headers = { apikey: anonKey, 'Content-Type': 'application/json' };
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    // Legacy Supabase JWT anon keys require `Authorization: Bearer`; newer `sb_publishable_...` keys only use `apikey`.
     else if (anonKey.split('.').length === 3) headers.Authorization = `Bearer ${anonKey}`;
     const response = await getFetch()(`${url}/auth/v1/${pathname.replace(/^\/+/, '')}`, {
       method,
@@ -237,6 +435,13 @@ function createAuth(options = {}) {
     return { ok: response.ok, status: response.status, data };
   }
 
+  /**
+   * Extracts `{ id, email, accessToken }` from a Supabase Auth response if `id` is a valid UUID.
+   *
+   * @param {object} payload - Supabase Auth response JSON.
+   * @param {string} accessToken - Active JWT access token.
+   * @returns {{id: string, email: string, accessToken: string}|null} Validated user object or null.
+   */
   function userFromPayload(payload, accessToken) {
     const user = payload?.user || payload;
     const id = user?.id;
@@ -245,6 +450,13 @@ function createAuth(options = {}) {
     return { id, email: String(email || '').toLowerCase(), accessToken: accessToken || '' };
   }
 
+  /**
+   * Writes Supabase access (`mm_at`) and 30-day refresh (`mm_rt`) tokens into HttpOnly cookies on `res`.
+   *
+   * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+   * @param {object} session - Supabase `{ access_token, refresh_token, expires_in }` payload.
+   * @returns {void}
+   */
   function sessionCookies(res, session) {
     const access = session?.access_token;
     const refresh = session?.refresh_token;
@@ -255,18 +467,37 @@ function createAuth(options = {}) {
     appendCookies(res, cookies);
   }
 
+  /**
+   * Rotates the double-submit `mm_csrf` cookie (non-HttpOnly so JS can echo it in `X-CSRF-Token` headers).
+   *
+   * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+   * @returns {string} Newly issued CSRF token.
+   */
   function rotateCsrf(res) {
     const token = randomToken(32);
     appendCookies(res, [serializeCookie(CSRF_COOKIE, token, { maxAge: 60 * 60 * 24 * 30, httpOnly: false })]);
     return token;
   }
 
+  /**
+   * Returns the existing valid `mm_csrf` cookie token or issues a fresh one if missing/short.
+   *
+   * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+   * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+   * @returns {string} Active CSRF token.
+   */
   function ensureCsrf(req, res) {
     const cookies = parseCookies(req.headers.cookie);
     if (cookies[CSRF_COOKIE] && cookies[CSRF_COOKIE].length >= 20) return cookies[CSRF_COOKIE];
     return rotateCsrf(res);
   }
 
+  /**
+   * Pattern: Double-submit cookie CSRF validation — checks `X-CSRF-Token` header equals `mm_csrf` cookie in constant time.
+   *
+   * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+   * @returns {boolean} True when cookie and header both exist and match.
+   */
   function csrfOk(req) {
     const cookies = parseCookies(req.headers.cookie);
     const header = String(req.headers['x-csrf-token'] || '');
@@ -274,6 +505,13 @@ function createAuth(options = {}) {
     return Boolean(cookie) && timingSafeEqualString(header, cookie);
   }
 
+  /**
+   * Decides whether a request requires CSRF verification (`POST/PUT/DELETE` on auth endpoints or any authenticated session).
+   *
+   * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+   * @param {URL} url - Parsed request URL.
+   * @returns {boolean} True when CSRF validation must pass.
+   */
   function needsCsrf(req, url) {
     const method = String(req.method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
@@ -282,6 +520,12 @@ function createAuth(options = {}) {
     return Boolean(cookies[ACCESS_COOKIE] || cookies[REFRESH_COOKIE]);
   }
 
+  /**
+   * Resets all streaming tokens, playlists, history, and cached preferences in `session` when signing out or switching users.
+   *
+   * @param {object} session - In-memory session object in `server.js`.
+   * @returns {void}
+   */
   function clearUserState(session) {
     session.oauth = {};
     session.tokens = {};
@@ -298,6 +542,12 @@ function createAuth(options = {}) {
     delete session.user;
   }
 
+  /**
+   * Verifies an access token against Supabase Auth `/user` and returns the user profile.
+   *
+   * @param {string} accessToken - Supabase JWT access token from `mm_at`.
+   * @returns {Promise<{id: string, email: string, accessToken: string}|null>} Validated user, or null if expired/revoked.
+   */
   async function fetchUser(accessToken) {
     if (!accessToken) return null;
     const result = await authFetch('user', { method: 'GET', accessToken });
@@ -305,6 +555,12 @@ function createAuth(options = {}) {
     return userFromPayload(result.data, accessToken);
   }
 
+  /**
+   * Trades a long-lived refresh token (`mm_rt`) for a fresh access token + new refresh token when `mm_at` has expired.
+   *
+   * @param {string} refreshToken - Refresh token from `mm_rt` cookie.
+   * @returns {Promise<{user: object, session: object}|null>} Renewed user and session tokens, or null on failure.
+   */
   async function refreshSession(refreshToken) {
     if (!refreshToken) return null;
     const result = await authFetch('token?grant_type=refresh_token', { body: { refresh_token: refreshToken } });
@@ -314,6 +570,13 @@ function createAuth(options = {}) {
     return { user, session: result.data };
   }
 
+  /**
+   * Resolves the signed-in user from request cookies, transparently refreshing expired access tokens with `mm_rt`.
+   *
+   * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+   * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+   * @returns {Promise<object|null>} Active user record, or null for guests.
+   */
   async function resolveUser(req, res) {
     if (!accountsConfigured()) return null;
     const cookies = parseCookies(req.headers.cookie);
@@ -341,6 +604,13 @@ function createAuth(options = {}) {
     return null;
   }
 
+  /**
+   * Attaches `user` to `session`, wipes prior user state on account switches, and lazily hydrates preferences/playlists/links from Supabase.
+   *
+   * @param {object} session - In-memory request session.
+   * @param {object|null} user - Resolved authenticated user or null.
+   * @returns {Promise<void>}
+   */
   async function bindUser(session, user) {
     if (!session) return;
     if (!user) {
@@ -385,11 +655,22 @@ function createAuth(options = {}) {
           }
         }
       } catch {
+        // Keep hydrated false so transient DB errors can retry cleanly on the next request.
         session.libraryHydrated = false;
       }
     }
   }
 
+  /**
+   * Sends JSON auth responses, attaching `Retry-After` header seconds whenever HTTP 429 (rate limit) triggers.
+   *
+   * @param {import('node:http').ServerResponse} res - Outgoing HTTP response.
+   * @param {Function} send - Server JSON response helper.
+   * @param {number} status - HTTP status code.
+   * @param {object} data - Response body.
+   * @param {object} [extraHeaders={}] - Optional response headers (`Retry-After`).
+   * @returns {void}
+   */
   function sendAuth(res, send, status, data, extraHeaders = {}) {
     if (status === 429 && extraHeaders['Retry-After']) {
       return send(res, status, data, { 'Retry-After': String(extraHeaders['Retry-After']) });
@@ -397,6 +678,18 @@ function createAuth(options = {}) {
     return send(res, status, data);
   }
 
+  // ─────────────────────────────────────────────
+  // Auth route handlers (/api/auth/* & /auth/confirm)
+  // ─────────────────────────────────────────────
+
+  /**
+   * Handles `POST /api/auth/signup`: validates CSRF/email/password, creates Supabase account, and emits generic response to avoid enumeration.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleSignup(req, res, send) {
     const gate = limit(req, 'signup');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -411,6 +704,7 @@ function createAuth(options = {}) {
       body: { email, password: String(input.password) },
     });
     const accessToken = result.data?.access_token || result.data?.session?.access_token;
+    // If email confirmation is disabled on Supabase, signup returns session tokens immediately.
     if (result.ok && accessToken) {
       const user = userFromPayload(result.data.user ? result.data : { user: result.data.user || result.data, access_token: accessToken }, accessToken);
       const sessionPayload = result.data.access_token ? result.data : result.data.session;
@@ -423,9 +717,18 @@ function createAuth(options = {}) {
       }
     }
     if (result.status >= 500) return send(res, 503, { error: 'Accounts are not available right now.' });
+    // Even if email is already registered, return the same message as a fresh signup so callers cannot probe existing accounts.
     return send(res, 200, { ok: true, confirmationRequired: true, message: GENERIC_SIGNUP });
   }
 
+  /**
+   * Handles `POST /api/auth/signin`: checks credentials via Supabase password grant and sets HttpOnly cookies + fresh CSRF token.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleSignin(req, res, send) {
     const gate = limit(req, 'signin');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -449,6 +752,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, user: publicUser(user), csrfToken });
   }
 
+  /**
+   * Handles `POST /api/auth/signout`: revokes session on Supabase, clears HttpOnly cookies, rotates CSRF, and wipes RAM session state.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleSignout(req, res, send) {
     if (!csrfOk(req)) return send(res, 403, { error: 'Refresh the page and try again.', code: 'CSRF' });
     const cookies = parseCookies(req.headers.cookie);
@@ -467,6 +778,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, user: null });
   }
 
+  /**
+   * Handles `POST /api/auth/forgot`: triggers a Supabase password-recovery email with generic confirmation output.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleForgot(req, res, send) {
     const gate = limit(req, 'forgot');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -481,6 +800,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, message: GENERIC_FORGOT });
   }
 
+  /**
+   * Handles `POST /api/auth/reset`: updates the authenticated user's password after following a recovery email link.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleReset(req, res, send) {
     const gate = limit(req, 'reset');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -499,6 +826,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, message: 'Password updated.' });
   }
 
+  /**
+   * Handles `POST /api/auth/refresh`: trades `mm_rt` cookie for new access/refresh tokens explicitly.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleRefresh(req, res, send) {
     const gate = limit(req, 'refresh');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -520,6 +855,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, user: publicUser(renewed.user) });
   }
 
+  /**
+   * Handles `POST /api/auth/exchange`: verifies a JWT delivered via email `#access_token` hash and moves it into HttpOnly cookies.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleExchange(req, res, send) {
     const gate = limit(req, 'exchange');
     if (!gate.ok) return sendAuth(res, send, 429, { error: 'Too many attempts. Try again later.', code: 'RATE_LIMIT' }, { 'Retry-After': gate.retryAfter });
@@ -538,6 +881,14 @@ function createAuth(options = {}) {
     return send(res, 200, { ok: true, user: publicUser(user), csrfToken, mode });
   }
 
+  /**
+   * Handles `GET /auth/confirm`: verifies Supabase email `token_hash` links server-side, sets cookies, and 302-redirects cleanly.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {URL} url - Request URL containing `token_hash`, `type`, and optional safe `next`.
+   * @returns {Promise<void>}
+   */
   async function handleConfirm(req, res, url) {
     const gate = limit(req, 'verify');
     if (!gate.ok) {
@@ -546,6 +897,7 @@ function createAuth(options = {}) {
     }
     const tokenHash = String(url.searchParams.get('token_hash') || '');
     const type = String(url.searchParams.get('type') || '');
+    // Reject unexpected action types or malformed hashes (16..512 base64url chars) before hitting Supabase.
     if (!VERIFY_TYPES.has(type) || !/^[A-Za-z0-9_-]{16,512}$/.test(tokenHash)) {
       res.writeHead(302, { Location: '/auth.html?mode=signin&error=link', 'Cache-Control': 'no-store' });
       return res.end();
@@ -571,6 +923,16 @@ function createAuth(options = {}) {
     }
   }
 
+  /**
+   * Handles `GET` / `PUT /api/preferences`: reads or updates a signed-in listener's personal AI sorting profile.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {URL} url
+   * @param {object} session
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handlePreferences(req, res, url, session, send) {
     if (!session?.user) {
       return send(res, 401, { error: AUTH_REQUIRED_MESSAGE, code: 'AUTH_REQUIRED', guest: true });
@@ -589,6 +951,14 @@ function createAuth(options = {}) {
     return send(res, 405, { error: 'Not found' });
   }
 
+  /**
+   * Handles `GET /api/library`: lists workspace playlist metadata saved to the signed-in user's account.
+   *
+   * @param {import('node:http').ServerResponse} res
+   * @param {object} session
+   * @param {Function} send
+   * @returns {void}
+   */
   function handleLibrary(res, session, send) {
     if (!session?.user) return send(res, 401, { error: AUTH_REQUIRED_MESSAGE, code: 'AUTH_REQUIRED', guest: true });
     const playlists = [...(session.importedPlaylists?.entries() || [])].map(([id, playlist]) => ({
@@ -600,6 +970,15 @@ function createAuth(options = {}) {
     return send(res, 200, { playlists });
   }
 
+  /**
+   * Handles `GET /api/auth/session`: returns public auth status, current user email, and ensures `mm_csrf` cookie is set.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {object} session
+   * @param {Function} send
+   * @returns {Promise<void>}
+   */
   async function handleSession(req, res, session, send) {
     const csrfToken = ensureCsrf(req, res);
     return send(res, 200, {
@@ -610,6 +989,20 @@ function createAuth(options = {}) {
     });
   }
 
+  // ─────────────────────────────────────────────
+  // Pre-route security gatekeeper & service links
+  // ─────────────────────────────────────────────
+
+  /**
+   * Pattern: Middleware / pre-route gatekeeper — resolves user cookies, enforces CSRF, serves `/api/auth/*`, and blocks guests from `PROTECTED` routes.
+   *
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {URL} url
+   * @param {object} session
+   * @param {{send: Function}} deps - Response helpers injected by `server.js`.
+   * @returns {Promise<boolean>} True if the request was already answered; false when `server.js` should handle it next.
+   */
   async function beforeRoute(req, res, url, session, deps) {
     const send = deps.send;
     try {
@@ -664,6 +1057,7 @@ function createAuth(options = {}) {
         return true;
       }
 
+      // If an OAuth callback returns for a user whose account session expired or is missing, send them to sign in first.
       if (/^\/auth\/(spotify|google)\/callback$/.test(url.pathname) && !session?.user) {
         res.writeHead(302, { Location: '/auth.html?mode=signin&next=/', 'Cache-Control': 'no-store' });
         res.end();
@@ -688,6 +1082,13 @@ function createAuth(options = {}) {
     }
   }
 
+  /**
+   * Saves a display label (never secret tokens) for a newly connected streaming provider onto the signed-in user's DB profile.
+   *
+   * @param {object} session - Active server session containing `session.user` and `session.accounts`.
+   * @param {'spotify'|'google'|'youtube'|'apple'} provider - Provider connected in OAuth/MusicKit.
+   * @returns {Promise<boolean>} True if saved to Postgres.
+   */
   async function rememberService(session, provider) {
     if (!session?.user || !store || typeof store.saveServiceLink !== 'function') return false;
     const names = {

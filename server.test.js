@@ -1,9 +1,32 @@
+/*
+ * Core Server, Catalog Matching, Persistence & Smart Sorter Test Suite (Node.js Test Runner)
+ *
+ * Responsibility: Exercises track normalization/scoring, CSV/JSON/Takeout file parsing, HTTP API routes,
+ * BYO Spotify Client ID flows, Supabase PostgREST mocks, Smart Sorter taxonomy rules, and Apple Music ES256 token signing.
+ *
+ * Role in app: Primary automated test suite (`node --test server.test.js`) verifying core migration behavior offline.
+ *
+ * Main flow:
+ *   1. Unit-test `cleanSearchInputs`, `normalize`, `score`, `scoreCandidate`, `parseImportedFiles`, and `tracksToCsv`.
+ *   2. Bind `server` on ephemeral `:0` loopback ports to verify HTTP routes, static assets, BYO Client IDs, and 0-call URI pass-through.
+ *   3. Spin up an in-memory HTTP mock PostgREST server to test `createSupabaseStore` reads, writes, rollbacks, quota states, and checkpoints.
+ *   4. Verify `smart-sorter.js` classification/auditing, Dockerfile packaging completeness, Apple ES256 JWT minting, and `/api/sort/*` routes.
+ *
+ * Prerequisite concepts: Node `node:test` + `node:assert/strict`, ephemeral `:0` test servers, PostgREST HTTP mocking,
+ * ES256 ephemeral ECDSA test keys (`crypto.generateKeyPairSync`), and Base64URL JWT payload decoding.
+ */
+
+// ─────────────────────────────────────────────
+// Catalog cleanup, scoring & CSV import/export unit tests
+// ─────────────────────────────────────────────
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { server, cleanSearchInputs, extractSpotifyUri, normalize, score, scoreCandidate, parseImportedFiles, tracksToCsv, createSupabaseStore } = require('./server');
 
 test('cleanSearchInputs strips Topic/VEVO and video tags without stripping song words', () => {
+  // Ensures trailing `" - Topic"` / `"VEVO"` noise and `(Official Video)` suffixes are stripped while genuine words like `"Video"` in `"Video Games"` stay intact.
   const c1 = cleanSearchInputs({ title: 'Le perçant arcus (Official Video) [HD]', artist: 'ABSL - Topic' });
   assert.equal(c1.artist, 'ABSL');
   assert.equal(c1.title, 'Le perçant arcus');
@@ -28,7 +51,12 @@ test('normalize keeps real words like video and preserves strong exact match sco
   assert.ok(high >= 95, `expected >= 95 score, got ${high}`);
 });
 
+// ─────────────────────────────────────────────
+// HTTP routes, guest/auth gating & BYO Client ID integration tests
+// ─────────────────────────────────────────────
+
 test('HTTP server serves health, status, NetEase import, and index assets cleanly', async () => {
+  // Ephemeral port `:0` picks any free localhost port so tests run safely without colliding with a running dev server on `:8787`.
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   const base = `http://127.0.0.1:${addr.port}`;
@@ -66,6 +94,7 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
     const fav = await fetch(`${base}/favicon.ico`);
     assert.equal(fav.status, 204);
 
+    // Preserve the server-assigned `migrate_sid` session cookie across subsequent stateful import/export requests.
     const cookie = s.headers.get('set-cookie')?.split(';')[0] || '';
     const jsonPlaylist = JSON.stringify({
       playlistName: 'Late Night Techno',
@@ -108,6 +137,7 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
     assert.ok(exportedJson.csv.includes('"Chill Gems","Video Games","Lana Del Rey"'));
     assert.ok(exportedJson.csv.includes('GBUM71109200'));
 
+    // Protected endpoints reject guest callers with HTTP 401 (`AUTH_REQUIRED`) when signed accounts are not attached.
     const spUnauthorized = await fetch(`${base}/api/spotify/playlists`, {
       headers: { Cookie: cookie },
     });
@@ -166,6 +196,7 @@ test('HTTP server serves health, status, NetEase import, and index assets cleanl
 });
 
 test('scoreCandidate uses ISRC exact fast-path and duration similarity adjustments', () => {
+  // Exact normalized ISRC guarantees score = 100 even when titles say `(Remastered)` or artists add `feat.`.
   const isrcExact = scoreCandidate(
     { title: 'Title Variant A', artist: 'Artist One', isrc: 'us-abc-23-00001', durationMs: 200000 },
     { title: 'Title Variant (Remastered)', artist: 'Artist One feat. Two', isrc: 'USABC2300001', durationMs: 201000 }
@@ -181,6 +212,7 @@ test('scoreCandidate uses ISRC exact fast-path and duration similarity adjustmen
   assert.equal(closeDur.score, 100);
   assert.equal(closeDur.matchQuality, 'exact');
 
+  // 150s duration difference penalizes live/extended remixes below the 82 auto-match threshold.
   const wrongExtended = scoreCandidate(
     { title: 'Channel', artist: 'Frank Ocean', durationMs: 210000 },
     { title: 'Channel', artist: 'Frank Ocean', durationMs: 360000 }
@@ -290,6 +322,10 @@ test('extractSpotifyUri, CJK/feat cleanup, BYO Client ID, and 0-call URI pass-th
   }
 });
 
+// ─────────────────────────────────────────────
+// Supabase PostgREST adapter & Smart Sorter unit tests
+// ─────────────────────────────────────────────
+
 test('createSupabaseStore falls back cleanly when unconfigured and syncs PostgREST endpoints when configured', async () => {
   const unconfigured = createSupabaseStore({ url: '', serviceRoleKey: '' });
   assert.deepEqual(unconfigured.getStatus(), { configured: false, host: null, backend: 'local-file' });
@@ -303,9 +339,11 @@ test('createSupabaseStore falls back cleanly when unconfigured and syncs PostgRE
     migration_checkpoints: new Map(),
   };
 
+  // Pattern: In-memory mock PostgREST server validating Supabase JWT vs opaque `sb_secret_` header rules.
   const mockDb = http.createServer(async (req, res) => {
     const key = req.headers.apikey;
     assert.ok(key === 'a.b.c' || key === 'sb_secret_test_123');
+    // Legacy JWT keys include dots (`a.b.c`) and expect `Authorization: Bearer ...`; modern opaque `sb_secret_` keys omit Authorization.
     if (key === 'a.b.c') assert.equal(req.headers.authorization, 'Bearer a.b.c');
     if (key === 'sb_secret_test_123') assert.equal(req.headers.authorization, undefined);
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -471,10 +509,12 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.equal(normalizeGenre('Big Room EDM'), 'Big Room');
   assert.equal(normalizeGenre('Electropop'), 'Electropop');
 
+  // punctuation/feat/edition variance collapses cleanly to identical canonical comparison keys
   assert.equal(
     canonicalSongKey("The Mama's And The Papa's", "California Dreamin' (Single Version)"),
     canonicalSongKey('The Mamas & The Papas', "California Dreamin'")
   );
+  // Unicode script & diacritic detectors must separate Kazakh/Ukrainian/Hebrew/Japanese/Korean/French without defaulting generic English/Latin to French.
   assert.equal(detectScriptLanguage('Қайдасың'), 'Kazakh');
   assert.equal(detectScriptLanguage('Плакала є і'), 'Ukrainian');
   assert.equal(detectScriptLanguage('אהובי לב'), 'Hebrew');
@@ -551,6 +591,10 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.equal(deLangAudit.languageMismatches[0].videoId, 'e1');
 });
 
+// ─────────────────────────────────────────────
+// Packaging, Apple Music ES256 token hardening & Smart Sort routes
+// ─────────────────────────────────────────────
+
 test('Dockerfile copies all server/sorter runtime assets, client threshold matches 82, and Apple developer token requires session + consent', async () => {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -604,6 +648,13 @@ test('Dockerfile copies all server/sorter runtime assets, client threshold match
   process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
   setFetchForTests(async (url, options = {}) => {
     const href = String(url);
+    /**
+     * Builds a mock Supabase GoTrue fetch response for signing in the test listener user.
+     *
+     * @param {number} status - HTTP status code.
+     * @param {object} data - Response body JSON payload.
+     * @returns {{ok: boolean, status: number, text: () => Promise<string>}} Fetch-compatible response stub.
+     */
     const json = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
     if (href.includes('grant_type=password')) {
       return json(200, {
@@ -630,6 +681,11 @@ test('Dockerfile copies all server/sorter runtime assets, client threshold match
 
     // Establish session + CSRF + user cookies
     const jar = {};
+    /**
+     * Saves cookies returned via `Set-Cookie` headers into `jar`.
+     *
+     * @param {Response} resp - Fetch response.
+     */
     const collectCookies = (resp) => {
       const setCookies = typeof resp.headers.getSetCookie === 'function' ? resp.headers.getSetCookie() : [];
       for (const row of setCookies) {
@@ -638,6 +694,11 @@ test('Dockerfile copies all server/sorter runtime assets, client threshold match
         if (eq > 0) jar[pair.slice(0, eq)] = pair.slice(eq + 1);
       }
     };
+    /**
+     * Serializes `jar` into an HTTP `Cookie` header value.
+     *
+     * @returns {string} Semicolon-separated cookies.
+     */
     const cookieStr = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
 
     const sessResp = await fetch(`${base}/api/auth/session`);
@@ -690,6 +751,7 @@ test('Dockerfile copies all server/sorter runtime assets, client threshold match
     assert.equal(validResp.status, 200);
     const tokJson = await validResp.json();
     assert.equal(tokJson.expiresInSeconds, 600);
+    // Decode the Base64URL JWT payload (segment 1 of `header.payload.signature`) without trusting any secret to verify the 10-minute (`600`s) lifetime cap.
     const claims = JSON.parse(Buffer.from(tokJson.developerToken.split('.')[1], 'base64url').toString('utf8'));
     assert.equal(claims.exp - claims.iat, 600);
   } finally {
@@ -737,6 +799,7 @@ test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sor
     assert.equal(audJson.summary.nonSongsCount, 1);
     assert.equal(audJson.summary.vibeClashesCount, 2);
 
+    // `mode: 'smart'` guarantees deterministic built-in rules run cleanly even when zero AI API keys are configured.
     const sugResp = await fetch(`${base}/api/ai/suggest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
@@ -747,6 +810,7 @@ test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sor
     assert.equal(sugJson.engine, 'built-in-rules');
     assert.ok(sugJson.playlists.length >= 2);
 
+    // `replaceSource: true` replaces the unsorted file playlist in session memory with clean vibe-grouped playlists.
     const applyResp = await fetch(`${base}/api/sort/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },

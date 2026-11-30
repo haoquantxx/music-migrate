@@ -1,3 +1,25 @@
+/*
+ * Authentication, Security & Multi-User Isolation Test Suite (Node.js Test Runner)
+ *
+ * Responsibility: Verifies Row-Level Security (RLS) SQL policies, signup/signin/logout/password-reset endpoints,
+ * CSRF double-submit enforcement, HttpOnly/Secure/SameSite cookie flags, rate limiting, and per-user data scoping.
+ *
+ * Role in app: Runs offline using Node's built-in `node:test` runner (`node --test auth.test.js`) with mocked HTTP/fetch
+ * boundaries so CI/students can test auth security without real Supabase credentials.
+ *
+ * Main flow:
+ *   1. Inspect `supabase/schema.sql` and migration SQL to assert every user table enforces `auth.uid() = user_id` and never stores tokens.
+ *   2. Bind the real `server` to an ephemeral loopback port (`:0`), intercept Supabase GoTrue `fetch()` calls, and exercise the full auth lifecycle.
+ *   3. Stand up a mock PostgREST `http.Server` to verify `createSupabaseStore` filters transfers/preferences by `user_id` and selects user vs service keys properly.
+ *
+ * Prerequisite concepts: Mock HTTP servers (`port 0` ephemeral binding), cookie jar simulation, CSRF double-submit validation,
+ * Supabase RLS (Row-Level Security) policies, and GoTrue (`/auth/v1/*`) mock responses.
+ */
+
+// ─────────────────────────────────────────────
+// Imports & cookie jar helpers
+// ─────────────────────────────────────────────
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -5,9 +27,18 @@ const http = require('node:http');
 const { setFetchForTests, GENERIC_SIGNIN, GENERIC_SIGNUP, GENERIC_FORGOT } = require('./auth');
 const { server, createSupabaseStore } = require('./server');
 
+// Deterministic test UUIDs (Universally Unique Identifiers) representing two isolated users.
 const USER_A = '11111111-1111-4111-8111-111111111111';
 const USER_B = '22222222-2222-4222-8222-222222222222';
 
+/**
+ * Parses HTTP `Set-Cookie` headers from a `fetch()` response into a plain key-value cookie jar object.
+ *
+ * @param {Record<string, string>} jar - Mutable map of cookie names to cookie values.
+ * @param {Response} response - Fetch API response object.
+ * @returns {Array<string>} Raw `Set-Cookie` header strings for attribute assertions (`HttpOnly`, `Secure`, `SameSite`).
+ * Gotchas: Deletes keys whose incoming value is empty (matching browser cookie eviction).
+ */
 function storeCookies(jar, response) {
   const rows = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
   for (const row of rows) {
@@ -21,9 +52,19 @@ function storeCookies(jar, response) {
   return rows;
 }
 
+/**
+ * Serializes `jar` into an HTTP `Cookie` request header string.
+ *
+ * @param {Record<string, string>} jar - Cookie name -> value map.
+ * @returns {string} Header string formatted as `"name1=val1; name2=val2"`.
+ */
 function cookieHeader(jar) {
   return Object.entries(jar).map(([name, value]) => `${name}=${value}`).join('; ');
 }
+
+// ─────────────────────────────────────────────
+// SQL RLS schema & end-to-end auth route tests
+// ─────────────────────────────────────────────
 
 test('schema scopes user data with auth.uid() and leaves the match cache global', () => {
   const schema = fs.readFileSync(`${__dirname}/supabase/schema.sql`, 'utf8');
@@ -46,16 +87,25 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY,
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
   };
+  // Point SUPABASE_URL at closed discard port `9` and stub `fetch` so zero real network traffic leaves localhost.
   process.env.SUPABASE_URL = 'http://127.0.0.1:9';
   process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
   delete process.env.SUPABASE_SECRET_KEY;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   const calls = [];
+  // Pattern: Dependency injection stub (`setFetchForTests`) emulating Supabase GoTrue HTTP responses in memory.
   setFetchForTests(async (url, options = {}) => {
     const href = String(url);
     const body = options.body ? JSON.parse(options.body) : {};
     calls.push({ href, method: options.method || 'GET', body, authorization: options.headers?.Authorization || '' });
+    /**
+     * Builds a minimal mock `Response` object shaped like `fetch()`.
+     *
+     * @param {number} status - HTTP status code.
+     * @param {object} data - JSON body to serialize.
+     * @returns {{ok: boolean, status: number, text: () => Promise<string>}} Mock fetch response.
+     */
     const json = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
     if (href.includes('/auth/v1/signup')) {
       if (body.email === 'exists@example.com') return json(422, { error_code: 'user_already_exists', msg: 'User already registered' });
@@ -83,6 +133,7 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     return json(500, { message: 'unexpected' });
   });
 
+  // Ephemeral port (`0` asks the OS for any free loopback port so parallel test runs do not collide on `:8787`).
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = {};
@@ -127,6 +178,7 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     assert.equal(createdJson.message, GENERIC_SIGNUP);
     assert.equal(createdJson.access_token, undefined);
 
+    // Anti-enumeration check: existing email signup must return the exact same message as new signup.
     const exists = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
       headers: csrfHeaders,
@@ -135,6 +187,7 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     assert.equal(exists.status, 200);
     assert.equal((await exists.json()).message, createdJson.message);
 
+    // Wrong password vs unconfirmed email must share one generic 401 message so attackers cannot probe account states.
     const wrong = await fetch(`${base}/api/auth/signin`, {
       method: 'POST',
       headers: csrfHeaders,
@@ -159,6 +212,7 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
     const signedJson = await signedIn.json();
     const rows = storeCookies(jar, signedIn);
     assert.equal(signedJson.user.email, 'listener@example.com');
+    // Tokens must NEVER leak in the JSON body; `mm_at`/`mm_rt` live only in `HttpOnly` cookies while `mm_csrf` stays JS-readable for double-submit headers.
     assert.equal(JSON.stringify(signedJson).includes('aaa.bbb.ccc'), false);
     assert.equal(JSON.stringify(signedJson).includes('refresh-1'), false);
     const access = rows.find((row) => row.startsWith('mm_at='));
@@ -255,9 +309,14 @@ test('signup, signin, anonymous rejection, and cookie session', async () => {
   }
 });
 
+// ─────────────────────────────────────────────
+// Per-user data isolation & mock PostgREST tests
+// ─────────────────────────────────────────────
+
 test('user isolation filters transfer history and preferences by user_id', async () => {
   const tables = { transfer_history: [], preferences: new Map() };
   const seenAuth = [];
+  // Lightweight in-memory PostgREST (REST wrapper over Postgres tables) fake capturing auth headers and filtering by `user_id=eq.<id>`.
   const mockDb = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const raw = await new Promise((resolve) => {
@@ -273,6 +332,7 @@ test('user isolation filters transfer history and preferences by user_id', async
         tables.transfer_history.push(body);
         return res.end('[]');
       }
+      // `.slice(3)` strips PostgREST's `"eq."` filter prefix (`"eq.<uuid>"` -> `"<uuid>"`).
       const userFilter = url.searchParams.get('user_id')?.slice(3);
       const rows = tables.transfer_history.filter((row) => !userFilter || row.user_id === userFilter);
       return res.end(JSON.stringify(rows));
@@ -295,6 +355,12 @@ test('user isolation filters transfer history and preferences by user_id', async
       serviceRoleKey: 'sb_secret_test',
       anonKey: 'sb_publishable_test',
     });
+    /**
+     * Builds a synthetic transfer transaction fixture for testing per-user storage isolation.
+     *
+     * @param {string} name - Playlist title suffix distinguishing Ada vs Bea rows.
+     * @returns {object} Minimal valid transfer record.
+     */
     const tx = (name) => ({
       txId: `tx_${name}`,
       destination: 'spotify',
@@ -305,7 +371,9 @@ test('user isolation filters transfer history and preferences by user_id', async
       addedCount: 1,
       skippedExisting: 0,
     });
+    // Row with user `accessToken` must use publishable `anonKey` + user JWT (`Bearer token-a`) so Postgres RLS runs as that user.
     assert.equal(await store.recordTransfer('shared-session', tx('Ada'), { id: USER_A, accessToken: 'token-a' }), true);
+    // Background server write without user JWT falls back to the privileged service-role key (`sb_secret_test`).
     assert.equal(await store.recordTransfer('shared-session', tx('Bea'), { id: USER_B }), true);
     const ada = await store.listTransfers('shared-session', 20, { id: USER_A });
     const bea = await store.listTransfers('shared-session', 20, { id: USER_B });
