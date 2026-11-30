@@ -22,7 +22,7 @@ Requires Node.js 20 or newer. The server uses Node built-ins; no npm packages ne
 1. Copy `.env.example` to `.env` and fill in Google, Spotify, and optional Supabase / AI credentials. Apple Music is optional and needs a MusicKit key.
 2. Run `npm start` (or run tests first with `npm test`).
 3. Open `http://127.0.0.1:8787`.
-4. The workspace is four screens: **Library** (connect and import), **Sort & Audit**, **Migrate** (review and transfer), and **History** (checkpoints, reports, and undo). A step list in the sidebar follows that same order. Agree to the Terms and Privacy Policy, connect your source/destination services (or pick **Local CSV / JSON file(s)**), review matches, then create or sync a private destination playlist. Appearance follows the system light or dark setting.
+4. The workspace opens on **Start**: pick a source and a destination, then **Playlists**, **Sort & Audit**, **Move** (review, progress, and matched / needs-review / unmatched results), and **History** (checkpoints and undo). Agree to the Terms and Privacy Policy, connect your services (or pick **CSV / JSON** or a pasted list), review matches, then create or sync a private destination playlist. Appearance follows the system light or dark setting. Notes on how similar products present this flow are in [docs/DESIGN-RESEARCH.md](docs/DESIGN-RESEARCH.md).
 
 ## Smart sorting & vibe-clash auditing (works with 0 AI keys)
 

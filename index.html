@@ -13,16 +13,20 @@
   <a class="skip" href="#main">Skip to content</a>
   <div class="app">
     <aside class="rail">
-      <a class="brand" href="#library" data-nav="library">
+      <a class="brand" href="#home" data-nav="home">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M7 6.5h8.5A2.5 2.5 0 0 1 18 9v8.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="5" y="8.5" width="10.5" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
         </span>
         <span>migrate</span>
       </a>
       <nav class="rail-nav" aria-label="Main">
-        <button class="nav-item active" type="button" data-nav="library" aria-current="page">
+        <button class="nav-item active" type="button" data-nav="home" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Start
+        </button>
+        <button class="nav-item" type="button" data-nav="library">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-          Library
+          Playlists
         </button>
         <button class="nav-item" type="button" data-nav="sort">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17" cy="12" r="1.4" fill="currentColor"/><circle cx="14" cy="17" r="1.4" fill="currentColor"/></svg>
@@ -38,12 +42,12 @@
         </button>
       </nav>
       <ol class="rail-steps">
-        <li><button type="button" data-step="1" data-go="library"><span>1</span>Connect</button></li>
-        <li><button type="button" data-step="2" data-go="library"><span>2</span>Import</button></li>
+        <li><button type="button" data-step="1" data-go="home"><span>1</span>Source</button></li>
+        <li><button type="button" data-step="2" data-go="library"><span>2</span>Playlists</button></li>
         <li><button type="button" data-step="3" data-go="sort"><span>3</span>Sort</button></li>
         <li><button type="button" data-step="4" data-go="migrate"><span>4</span>Review</button></li>
-        <li><button type="button" data-step="5" data-go="migrate"><span>5</span>Migrate</button></li>
-        <li><button type="button" data-step="6" data-go="history"><span>6</span>Clean up</button></li>
+        <li><button type="button" data-step="5" data-go="migrate"><span>5</span>Move</button></li>
+        <li><button type="button" data-step="6" data-go="history"><span>6</span>Undo</button></li>
       </ol>
       <div class="rail-bottom">
         <div class="avatar" aria-hidden="true">♪</div>
@@ -56,27 +60,101 @@
 
     <div class="workspace">
       <header class="topbar">
-        <div class="breadcrumbs">Workspace <span aria-hidden="true">/</span> <b id="crumb-view">Library</b></div>
+        <nav class="wizard" aria-label="Transfer steps">
+          <button type="button" data-step="1" data-go="home"><span>1</span>Source</button>
+          <button type="button" data-step="2" data-go="library"><span>2</span>Playlists</button>
+          <button type="button" data-step="3" data-go="sort"><span>3</span>Sort</button>
+          <button type="button" data-step="4" data-go="migrate"><span>4</span>Review</button>
+          <button type="button" data-step="5" data-go="migrate"><span>5</span>Move</button>
+          <button type="button" data-step="6" data-go="history"><span>6</span>Undo</button>
+        </nav>
+        <div class="breadcrumbs sr-only">Workspace <span aria-hidden="true">/</span> <b id="crumb-view">Start</b></div>
         <div class="top-actions">
           <span class="status-pill" id="db-status-note">Database: local cache</span>
           <span class="help">Private by default</span>
         </div>
       </header>
       <nav class="mobile-steps" aria-label="Steps">
-        <button type="button" data-step="1" data-go="library">Connect</button>
-        <button type="button" data-step="2" data-go="library">Import</button>
+        <button type="button" data-step="1" data-go="home">Source</button>
+        <button type="button" data-step="2" data-go="library">Playlists</button>
         <button type="button" data-step="3" data-go="sort">Sort</button>
         <button type="button" data-step="4" data-go="migrate">Review</button>
-        <button type="button" data-step="5" data-go="migrate">Migrate</button>
-        <button type="button" data-step="6" data-go="history">Clean up</button>
+        <button type="button" data-step="5" data-go="migrate">Move</button>
+        <button type="button" data-step="6" data-go="history">Undo</button>
       </nav>
       <main id="main" tabindex="-1">
-        <section class="view" id="view-library" data-view="library">
+        <section class="view" id="view-home" data-view="home">
+          <header class="hero">
+            <p class="eyebrow">Playlist transfer</p>
+            <h1>Move the music.<br>Review every match.</h1>
+            <p class="lede">Bring playlists from YouTube Music, Spotify, QQ Music, NetEase, or a file into a private Spotify or Apple Music playlist. Nothing is written until you accept the matches.</p>
+            <ol class="hero-steps">
+              <li><b>1</b><span>Pick a source</span></li>
+              <li><b>2</b><span>Choose playlists</span></li>
+              <li><b>3</b><span>Review, then move</span></li>
+            </ol>
+          </header>
+          <section class="route-stage" aria-labelledby="route-stage-title">
+            <h2 id="route-stage-title" class="sr-only">Source and destination</h2>
+            <div class="route-col">
+              <p class="step-label"><span>From</span> Where the playlists are</p>
+              <div class="logo-grid" role="group" aria-label="Source">
+                <button type="button" class="svc-tile is-selected" data-pick-source="youtube">
+                  <span class="svc-logo yt" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#ff2d2d"/><path d="M20 15.5v17l15-8.5z" fill="#fff"/></svg></span>
+                  <span class="svc-copy"><b>YouTube Music</b><small>Google account</small></span>
+                </button>
+                <button type="button" class="svc-tile" data-pick-source="spotify">
+                  <span class="svc-logo sp" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#1db954"/><path d="M15 32V22M24 32V16M33 32V24" stroke="#06210f" stroke-width="3.2" stroke-linecap="round"/></svg></span>
+                  <span class="svc-copy"><b>Spotify</b><small>Your playlists</small></span>
+                </button>
+                <button type="button" class="svc-tile" data-pick-source="file">
+                  <span class="svc-logo file" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#2c2c2e"/><path d="M16 18h7l3 3h6v13H16z" fill="none" stroke="#fff" stroke-width="2"/></svg></span>
+                  <span class="svc-copy"><b>CSV or JSON</b><small>Files on this computer</small></span>
+                </button>
+                <button type="button" class="svc-tile" data-pick-source="qq">
+                  <span class="svc-logo qq" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#ffc400"/><text x="24" y="32" text-anchor="middle" font-size="22" font-family="ui-sans-serif, system-ui" font-weight="700" fill="#1d1d1f">Q</text></svg></span>
+                  <span class="svc-copy"><b>QQ Music</b><small>Playlist link</small></span>
+                </button>
+                <button type="button" class="svc-tile" data-pick-source="netease">
+                  <span class="svc-logo ne" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#e10600"/><text x="24" y="32" text-anchor="middle" font-size="20" font-family="ui-sans-serif, system-ui" font-weight="700" fill="#fff">云</text></svg></span>
+                  <span class="svc-copy"><b>NetEase</b><small>Pasted track list</small></span>
+                </button>
+              </div>
+            </div>
+            <div class="route-bridge" aria-hidden="true"><span>→</span></div>
+            <div class="route-col">
+              <p class="step-label"><span>To</span> Where they should land</p>
+              <div class="logo-grid logo-grid-dest" role="group" aria-label="Destination">
+                <button type="button" class="svc-tile is-selected" data-pick-destination="spotify">
+                  <span class="svc-logo sp" aria-hidden="true"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#1db954"/><path d="M15 32V22M24 32V16M33 32V24" stroke="#06210f" stroke-width="3.2" stroke-linecap="round"/></svg></span>
+                  <span class="svc-copy"><b>Spotify</b><small>Private playlist</small></span>
+                </button>
+                <button type="button" class="svc-tile" data-pick-destination="apple">
+                  <span class="svc-logo am" aria-hidden="true"><svg viewBox="0 0 48 48"><defs><linearGradient id="amg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fb5c74"/><stop offset="1" stop-color="#6b4dff"/></linearGradient></defs><rect width="48" height="48" rx="14" fill="url(#amg)"/><path d="M22 14v14.5a4.2 4.2 0 1 1-2.2-3.7V14H30" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  <span class="svc-copy"><b>Apple Music</b><small>Library playlist</small></span>
+                </button>
+              </div>
+              <p class="route-now" id="route-pair-label">YouTube Music → Spotify</p>
+            </div>
+          </section>
+          <ul class="trust-row">
+            <li><b>No passwords</b><span>Sign-in stays on Google, Spotify, and Apple.</span></li>
+            <li><b>Source is read</b><span>The library you copy from is not edited.</span></li>
+            <li><b>Private by default</b><span>New Spotify playlists are private.</span></li>
+            <li><b>Undo asks first</b><span>Spotify rollback is confirmed before it runs.</span></li>
+          </ul>
+          <div class="hero-actions">
+            <button type="button" class="primary-btn hero-cta" data-nav="library">Choose playlists <span>→</span></button>
+            <button type="button" class="secondary-btn" data-nav="sort">Sort a playlist first</button>
+          </div>
+        </section>
+
+        <section class="view" id="view-library" data-view="library" hidden>
           <header class="page-head">
-            <p class="eyebrow">Sources</p>
-            <h1>Library</h1>
-            <p class="lede">Connect a source, load a playlist, then sort or move it. Nothing is written to a destination until you review the matches.</p>
-            <p class="quiet-note">Local session. Account tokens stay in server memory.</p>
+            <p class="eyebrow">Step 2 · Playlists</p>
+            <h1>Choose what to move</h1>
+            <p class="lede">Connect the source if it asks, then pick a playlist. Covers show when the service sends artwork.</p>
+            <p class="quiet-note">Local session. Account tokens stay in server memory. The source library is only read.</p>
           </header>
 
           <section class="panel consent-panel" aria-labelledby="consent-title">
@@ -247,9 +325,9 @@
 
         <section class="view" id="transfer" data-view="migrate" hidden>
           <header class="page-head">
-            <p class="eyebrow">Move</p>
-            <h1>Migrate</h1>
-            <p class="lede">Review matches for the playlist you selected, or move every loaded playlist into a private playlist on <span id="destination-heading">Spotify</span>.</p>
+            <p class="eyebrow">Step 4 · Move</p>
+            <h1>Review, then move</h1>
+            <p class="lede">Check matches for the playlist you picked, or send every loaded playlist to a private playlist on <span id="destination-heading">Spotify</span>. Progress and the three-way result (matched, needs review, unmatched) stay on this screen.</p>
           </header>
           <div class="context-bar">
             <span class="context-mark" aria-hidden="true">♫</span>
@@ -276,9 +354,13 @@
                 <small>Playlist results, missing songs, and similar replacements show up here.</small>
               </div>
             </div>
+            <div class="move-idle" id="move-idle">
+              <b>Nothing is moving yet</b>
+              <span>Start a transfer to see live progress. When it finishes, matched tracks, tracks that need a look, and unmatched tracks are listed separately.</span>
+            </div>
             <div class="bulk-progress" id="bulk-progress" hidden>
               <div class="bulk-progress-track"><span id="bulk-progress-fill"></span></div>
-              <small id="bulk-progress-label">Preparing playlists…</small>
+              <p id="bulk-progress-label">Preparing playlists…</p>
             </div>
             <div class="bulk-report" id="bulk-report" hidden></div>
             <p class="service-note">YouTube’s API may not expose every YouTube Music mix or saved collection. Unmatched tracks are skipped unless you choose a match.</p>
@@ -325,7 +407,11 @@
   </div>
 
   <nav class="tabbar" aria-label="Primary">
-    <button class="nav-item active" type="button" data-nav="library" aria-current="page">
+    <button class="nav-item active" type="button" data-nav="home" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Start
+    </button>
+    <button class="nav-item" type="button" data-nav="library">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
       Library
     </button>
@@ -351,6 +437,7 @@
     <p id="match-summary">Choose which matches to add. Only selected tracks will be copied.</p>
     <label class="name-label" for="target-name">Playlist name</label>
     <input class="target-name" id="target-name" maxlength="100" value="" placeholder="Playlist name">
+    <div class="match-tally" id="match-tally"></div>
     <div class="match-list" id="match-list"></div>
     <div class="match-actions">
       <span id="match-count">0 tracks selected</span>

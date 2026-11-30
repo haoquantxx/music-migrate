@@ -2,6 +2,12 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Transfer-first second pass
+
+- **Why**: The first visual pass still opened on a settings form. People comparing it with Soundiiz, TuneMyMusic, FreeYourMusic, and SongShift could not see a source, a destination, or a match result at a glance.
+- **What**: [docs/DESIGN-RESEARCH.md](docs/DESIGN-RESEARCH.md) records those four public sites (screenshots in [docs/research/](docs/research/)). The workspace in [index.html](index.html), [styles.css](styles.css), and [app.js](app.js) now starts on a source/destination stage with large service tiles, then playlists as artwork cards, then a move screen whose report splits matched, needs-review, and unmatched tracks. Review rows use the same three buckets. Chrome is ink and canvas so the color sits on the service tiles and the art. Light and dark still follow the system. No server or matching code changed.
+- **Docs**: [README.md](README.md) points at the new start screen and the research note.
+
 ## 2026-11-30 — Calmer workspace UI
 
 - **Why**: The working app was one long, tightly set page. Small type, a decorative sidebar, and no dark mode made connect → sort → migrate → undo hard to scan.
