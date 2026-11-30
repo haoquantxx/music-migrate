@@ -96,7 +96,18 @@ function createSupabaseStore(options = {}) {
     const baseUrl = String(rawUrl || '').trim().replace(/\/+$/, '');
     const key = String(rawKey || '').trim();
     const anonKey = String(rawAnon || '').trim();
-    return { baseUrl, key, anonKey, configured: Boolean(baseUrl && key) };
+    return { baseUrl, key, anonKey, configured: Boolean(baseUrl && (key || anonKey)) };
+  }
+
+  /**
+   * Checks whether `rest()` has credentials for the given `actor` (server secret key, OR publishable key + user JWT).
+   *
+   * @param {object|null} [actor=null] - Authenticated user `{ id, accessToken }`, or `null` for server-wide tables.
+   * @returns {boolean} True when DB requests can be authenticated.
+   */
+  function canAccess(actor = null) {
+    const { baseUrl, key, anonKey } = getConfig();
+    return Boolean(baseUrl && (key || (anonKey && actor?.accessToken)));
   }
 
   /**
@@ -123,12 +134,11 @@ function createSupabaseStore(options = {}) {
    * Gotchas: Modern `sb_secret_...` / `sb_publishable_...` opaque keys are NOT JWTs (JSON Web Tokens — 3 dot-separated segments) and must ONLY go in `apikey`, never `Authorization: Bearer ...`.
    */
   async function rest(pathname, fetchOpts = {}, actor = null) {
-    const { baseUrl, key, anonKey, configured } = getConfig();
-    if (!configured) return null;
+    const { baseUrl, key, anonKey } = getConfig();
     const userToken = actor?.accessToken || '';
     const useUser = Boolean(userToken && anonKey);
     const apiKey = useUser ? anonKey : key;
-    if (!apiKey) return null;
+    if (!baseUrl || !apiKey) return null;
     const url = `${baseUrl}/rest/v1/${pathname.replace(/^\/+/, '')}`;
     const isJwtKey = apiKey.split('.').length === 3;
     const headers = {
@@ -158,7 +168,10 @@ function createSupabaseStore(options = {}) {
    * @returns {{configured: boolean, host: string|null, backend: string}} Database status summary.
    */
   function getStatus() {
-    const { baseUrl, configured } = getConfig();
+    const { baseUrl, key, anonKey } = getConfig();
+    const hasService = Boolean(baseUrl && key);
+    const hasUserRls = Boolean(baseUrl && anonKey);
+    const configured = hasService || hasUserRls;
     let host = null;
     if (configured) {
       try {
@@ -170,7 +183,7 @@ function createSupabaseStore(options = {}) {
     return {
       configured,
       host,
-      backend: configured ? 'supabase+local' : 'local-file',
+      backend: hasService ? 'supabase+local' : hasUserRls ? 'supabase-rls+local' : 'local-file',
     };
   }
 
@@ -186,7 +199,7 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<number>} Count of newly hydrated cache entries.
    */
   async function warmCache(targetMap, limit = 800) {
-    if (!getConfig().configured || !targetMap) return 0;
+    if (!canAccess() || !targetMap) return 0;
     try {
       const rows = await rest(
         `track_match_cache?select=cache_key,payload&order=updated_at.desc&limit=${Number(limit) || 800}`
@@ -213,7 +226,7 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<object|null>} Stored search/enrichment payload, or null on cache miss/error.
    */
   async function getCachedEntry(cacheKey) {
-    if (!getConfig().configured || !cacheKey) return null;
+    if (!canAccess() || !cacheKey) return null;
     try {
       const rows = await rest(
         `track_match_cache?cache_key=eq.${encodeURIComponent(cacheKey)}&select=payload&limit=1`
@@ -235,7 +248,7 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True if saved cleanly, false on unconfigured/failure.
    */
   async function upsertCacheEntry(cacheKey, kind, payload, meta = {}) {
-    if (!getConfig().configured || !cacheKey) return false;
+    if (!canAccess() || !cacheKey) return false;
     try {
       await rest('track_match_cache?on_conflict=cache_key', {
         method: 'POST',
@@ -270,8 +283,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True when persisted cleanly.
    */
   async function recordTransfer(sessionId, tx, user) {
-    if (!getConfig().configured || !sessionId || !tx?.txId) return false;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !sessionId || !tx?.txId) return false;
     try {
       await rest('transfer_history?on_conflict=tx_id', {
         method: 'POST',
@@ -308,8 +321,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<Array<object>|null>} List of transfer records, or null when unconfigured/failed.
    */
   async function listTransfers(sessionId, limit = 100, user) {
-    if (!getConfig().configured || !sessionId) return null;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !sessionId) return null;
     try {
       const sid = hashSessionId(sessionId);
       const scope = actor
@@ -349,8 +362,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<object|null>} Matching transfer transaction, or null if absent.
    */
   async function findTransfer(txId, sessionId, user) {
-    if (!getConfig().configured || !txId || !sessionId) return null;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !txId || !sessionId) return null;
     try {
       const sid = hashSessionId(sessionId);
       const scope = actor
@@ -391,8 +404,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True if updated cleanly.
    */
   async function markRolledBack(txId, sessionId, user) {
-    if (!getConfig().configured || !txId || !sessionId) return false;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !txId || !sessionId) return false;
     try {
       const sid = hashSessionId(sessionId);
       const scope = actor
@@ -425,7 +438,7 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<number>} Number of active quota cooldowns loaded.
    */
   async function loadQuotaStates(quotaMap) {
-    if (!getConfig().configured || !quotaMap) return 0;
+    if (!canAccess() || !quotaMap) return 0;
     try {
       const rows = await rest(
         `spotify_quota_states?quota_reset_at=gt.${Date.now()}&select=client_id,quota_reset_at`
@@ -454,7 +467,7 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True if saved cleanly.
    */
   async function saveQuotaReset(clientId, quotaResetAt) {
-    if (!getConfig().configured) return false;
+    if (!canAccess()) return false;
     const key = clientId || '__default__';
     try {
       await rest('spotify_quota_states?on_conflict=client_id', {
@@ -486,8 +499,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True if saved cleanly.
    */
   async function saveCheckpoint(sessionId, checkpoint, user) {
-    if (!getConfig().configured || !sessionId || !checkpoint?.playlistId) return false;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !sessionId || !checkpoint?.playlistId) return false;
     const sid = hashSessionId(sessionId);
     const scope = actor?.id || sid;
     const rawKey = checkpoint.checkpointKey || `${checkpoint.destination}:${checkpoint.source}:${checkpoint.playlistId}`;
@@ -527,8 +540,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<Array<object>|null>} Formatted checkpoint objects, or null when unconfigured/failed.
    */
   async function listCheckpoints(sessionId, limit = 20, user) {
-    if (!getConfig().configured || !sessionId) return null;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !sessionId) return null;
     try {
       const sid = hashSessionId(sessionId);
       const scopeId = actor?.id || sid;
@@ -572,8 +585,8 @@ function createSupabaseStore(options = {}) {
    * @returns {Promise<boolean>} True if deleted cleanly.
    */
   async function deleteCheckpoint(checkpointKey, sessionId, user) {
-    if (!getConfig().configured || !checkpointKey || !sessionId) return false;
     const actor = actingUser(user);
+    if (!canAccess(actor) || !checkpointKey || !sessionId) return false;
     try {
       const sid = hashSessionId(sessionId);
       const scopeId = actor?.id || sid;
@@ -610,7 +623,7 @@ function createSupabaseStore(options = {}) {
    */
   async function savePlaylist(user, playlist) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor || !playlist?.id) return false;
+    if (!canAccess(actor) || !actor || !playlist?.id) return false;
     try {
       await rest('user_playlists?on_conflict=id', {
         method: 'POST',
@@ -640,7 +653,7 @@ function createSupabaseStore(options = {}) {
    */
   async function listPlaylists(user, limit = 100) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor) return null;
+    if (!canAccess(actor) || !actor) return null;
     try {
       const rows = await rest(
         `user_playlists?user_id=eq.${encodeURIComponent(actor.id)}&select=id,source,title,tracks&order=updated_at.desc&limit=${Number(limit) || 100}`,
@@ -669,7 +682,7 @@ function createSupabaseStore(options = {}) {
    */
   async function saveSortResult(user, result) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor || !result?.kind) return false;
+    if (!canAccess(actor) || !actor || !result?.kind) return false;
     try {
       await rest('sort_results', {
         method: 'POST',
@@ -701,7 +714,7 @@ function createSupabaseStore(options = {}) {
    */
   async function getPreferences(user, opts = {}) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor) return '';
+    if (!canAccess(actor) || !actor) return '';
     try {
       const rows = await rest(
         `user_preferences?user_id=eq.${encodeURIComponent(actor.id)}&select=preferences&limit=1`,
@@ -725,7 +738,7 @@ function createSupabaseStore(options = {}) {
    */
   async function savePreferences(user, text) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor) return false;
+    if (!canAccess(actor) || !actor) return false;
     try {
       await rest('user_preferences?on_conflict=user_id', {
         method: 'POST',
@@ -753,7 +766,7 @@ function createSupabaseStore(options = {}) {
   async function saveServiceLink(user, link) {
     const actor = actingUser(user);
     const provider = link?.provider === 'google' ? 'youtube' : link?.provider;
-    if (!getConfig().configured || !actor || !['spotify', 'youtube', 'apple'].includes(provider)) return false;
+    if (!canAccess(actor) || !actor || !['spotify', 'youtube', 'apple'].includes(provider)) return false;
     try {
       await rest('user_service_links?on_conflict=user_id,provider', {
         method: 'POST',
@@ -781,7 +794,7 @@ function createSupabaseStore(options = {}) {
    */
   async function listServiceLinks(user) {
     const actor = actingUser(user);
-    if (!getConfig().configured || !actor) return {};
+    if (!canAccess(actor) || !actor) return {};
     try {
       const rows = await rest(
         `user_service_links?user_id=eq.${encodeURIComponent(actor.id)}&select=provider,account_label`,

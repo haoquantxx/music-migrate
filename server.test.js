@@ -893,3 +893,52 @@ test('per-user sorting preferences customize Old European grouping, country scop
   assert.equal(validatedB.playlists.length, 1);
   assert.equal(validatedB.playlists[0].name, 'Old European Classics');
 });
+
+test('createSupabaseStore supports per-user RLS operations with anonKey + user JWT even when serviceRoleKey is empty', async () => {
+  const savedPrefs = new Map();
+  const seen = [];
+  const rlsServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const raw = await new Promise((resolve) => {
+      let s = '';
+      req.on('data', (c) => { s += c; });
+      req.on('end', () => resolve(s));
+    });
+    const body = raw ? JSON.parse(raw) : null;
+    seen.push({ path: url.pathname, apikey: req.headers.apikey, auth: req.headers.authorization || '' });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/rest/v1/user_preferences') {
+      if (req.method === 'POST') {
+        savedPrefs.set(body.user_id, body.preferences);
+        return res.end('[]');
+      }
+      const uid = url.searchParams.get('user_id')?.slice(3);
+      const val = savedPrefs.get(uid);
+      return res.end(JSON.stringify(val === undefined ? [] : [{ preferences: val }]));
+    }
+    return res.end('[]');
+  });
+  await new Promise((resolve) => rlsServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const rlsStore = createSupabaseStore({
+      url: `http://127.0.0.1:${rlsServer.address().port}`,
+      serviceRoleKey: '',
+      anonKey: 'sb_publishable_only',
+    });
+    assert.deepEqual(rlsStore.getStatus(), {
+      configured: true,
+      host: `127.0.0.1:${rlsServer.address().port}`,
+      backend: 'supabase-rls+local',
+    });
+    // Server-wide tables cleanly skip without serviceRoleKey, while authenticated user-scoped RLS operations work with user JWT.
+    assert.equal(await rlsStore.getCachedEntry('k1'), null);
+    assert.equal(seen.length, 0);
+    const user = { id: '5fca79fd-a4b0-4955-aadd-3bf3456e53ae', accessToken: 'user.jwt.token' };
+    assert.equal(await rlsStore.savePreferences(user, 'Keep Eurodisco and Chanson separate.'), true);
+    assert.equal(await rlsStore.getPreferences(user), 'Keep Eurodisco and Chanson separate.');
+    assert.equal(seen[0].apikey, 'sb_publishable_only');
+    assert.equal(seen[0].auth, 'Bearer user.jwt.token');
+  } finally {
+    await new Promise((resolve) => rlsServer.close(resolve));
+  }
+});
