@@ -2,6 +2,44 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Hero and start-screen polish
+
+- **Why**: On a phone the sample chips wrapped mid-word, the start screen repeated its steps under the intro, and the sample note sat under the main buttons like a disclaimer.
+- **What**: [landing.css](landing.css) keeps the sample chips on one line and lets that row scroll. The sample sentence sits under the card, smaller and dimmer. [index.html](index.html) drops the three step pills; the six-step bar at the top stays.
+
+## 2026-11-30 — Visual polish
+
+- **Why**: The pages were hard to look at. Flat grey panels, black buttons, and plain color blocks made the marketing page and the start screen feel unfinished next to the service colors already in the tiles.
+- **What**: [landing.css](landing.css) and [styles.css](styles.css) only. Same sections, same steps, same sentences. The hero is a full dark screen with larger type and a white button. Artwork covers pick up a simple disc and bar so they read as covers. Dark bands use translucent cards so the type stays light on dark. The start screen uses the same violet accent, larger service tiles, and a soft color wash behind the workspace. [landing.js](landing.js) shows the comparison sentences beside the check and cross instead of tucking them away.
+
+## 2026-11-30 — Landing page color
+
+- **Why**: The marketing page had gone grey and black while the app start screen still used service colors and artwork.
+- **What**: [landing.css](landing.css) now uses the same surface, service, and artwork colors as the app, with a rose accent on the main buttons (deep rose on white text in light mode, light rose on dark text in dark mode). The hero sits on a soft color wash. The sample shows From YouTube Music and To Spotify, plus Germany, Chill, and K-pop artwork cards. The steps, search ladder, and migrate column use those same colors. Luna's sentences are unchanged.
+
+## 2026-11-30 — Landing copy v1
+
+- **Why**: The marketing page needed the approved wording, with claims engineering still has to check kept out of the visible sentences’ brackets.
+- **What**: [landing.js](landing.js) now holds Luna’s copy in `COPY`, including the headline “Your whole library, sorted into playlists that make sense, and moved where you want it.” Primary buttons say “Connect your library” and go to `/signup`. “See how it works” jumps to the steps. The six FAQs and the comparison with a typical transfer tool are hers. `[PLACEHOLDER: real match rate once measured]` stays on the page. `[CONFIRM: …]` notes live in `COPY.confirm` and in [docs/LANDING-COPY-CONFIRM.md](docs/LANDING-COPY-CONFIRM.md); the page strips those brackets before display. Privacy and Terms link to the existing pages.
+
+## 2026-11-30 — Public landing page
+
+- **Why**: Visitors need a page that explains the product before an account exists. The workspace was the first URL.
+- **What**: [landing.html](landing.html), [landing.css](landing.css), and [landing.js](landing.js) are the page at `/`. All marketing sentences sit in the `COPY` object in [landing.js](landing.js). The page has a sample animation (messy list, grouped playlists, then matched / needs-review / unmatched), three steps, the two product promises, a generic comparison table, drawn service tiles, trust notes, and an FAQ. Sign up goes to `/signup` and Try it / Sign in go to `/signin`. [server.js](server.js) now serves that page at `/` and the existing workspace at `/app`. OAuth still redirects to `/?connected=` and `/?auth=`; the landing page forwards those to `/app` until the backend points the redirects at `/app` directly.
+- **Docs**: [README.md](README.md) and [docs/01-architecture.md](docs/01-architecture.md).
+
+## 2026-11-30 — Transfer-first second pass
+
+- **Why**: The first visual pass still opened on a settings form. People comparing it with Soundiiz, TuneMyMusic, FreeYourMusic, and SongShift could not see a source, a destination, or a match result at a glance.
+- **What**: [docs/DESIGN-RESEARCH.md](docs/DESIGN-RESEARCH.md) records those four public sites (screenshots in [docs/research/](docs/research/)). The workspace in [index.html](index.html), [styles.css](styles.css), and [app.js](app.js) now starts on a source/destination stage with large service tiles, then playlists as artwork cards, then a move screen whose report splits matched, needs-review, and unmatched tracks. Review rows use the same three buckets. Chrome is ink and canvas so the color sits on the service tiles and the art. Light and dark still follow the system. No server or matching code changed.
+- **Docs**: [README.md](README.md) points at the new start screen and the research note.
+
+## 2026-11-30 — Calmer workspace UI
+
+- **Why**: The working app was one long, tightly set page. Small type, a decorative sidebar, and no dark mode made connect → sort → migrate → undo hard to scan.
+- **What**: Rebuilt the browser workspace in [index.html](index.html), [styles.css](styles.css), and [app.js](app.js) as four screens — Library, Sort & Audit, Migrate, and History — with a left sidebar (bottom tabs on a phone), a six-step path, larger system type (including CJK fallbacks), shared color and spacing tokens, and light/dark colors from `prefers-color-scheme`. Playlist rows, match-confidence badges, and empty, loading, and error states are easier to scan. Disconnect, undo, checkpoint dismiss, and “save cleaned playlist” now ask for confirmation before they run. No API or transfer behavior changed.
+- **Docs**: [README.md](README.md) and [docs/01-architecture.md](docs/01-architecture.md) describe the new screens.
+
 ## 2026-11-30 — Smart Music Sorting, Vibe-Clash Auditor & Mixed-Playlist Split Engine
 - **Bugfix · Dead organizer button without LLM keys & unchecked mixed catch-all playlists**: Previously `#generate-suggestions` stayed permanently disabled unless `.env` contained an external AI API key, and LLM batches had no automated post-check against dumping incompatible genres into one playlist (such as mixing Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae, Electro-Swing + Film Scores + Trap, Hardstyle inside Techno, or Tropical House inside Electropop).
 - **Feature · Built-in zero-key Smart Sorter & Universal Taxonomy ([smart-sorter.js](smart-sorter.js), [taxonomy.json](taxonomy.json))**: Ported canonical genre anti-decoration normalization, Unicode/orthography vocal-language detection (Kazakh vs Ukrainian vs Russian, CJK, Arabic/Persian, Hebrew, Latin cues), apostrophe/edition duplicate collapse (`canonicalSongKey`), and non-song DJ-set/video quarantine cleanly into zero-dependency Node.js.

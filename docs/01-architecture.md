@@ -6,7 +6,7 @@ By the end of this page, you will understand how a browser click in `migrate` fl
 
 Instead of installing Express, Axios, or database SDKs (`node_modules`), `migrate` uses only APIs built into **Node.js 20+**:
 
-- `node:http` serves the static frontend (`index.html`, `styles.css`, `app.js`) and JSON API endpoints (`/api/*`).
+- `node:http` serves the static frontend. `/` is the marketing page ([landing.html](../landing.html), [landing.css](../landing.css), [landing.js](../landing.js)). `/app` is the workspace (`index.html`, `styles.css`, `app.js`). JSON API endpoints stay at `/api/*`.
 - `node:crypto` signs Apple Music ES256 MusicKit JWTs, generates OAuth PKCE `code_verifier` / `code_challenge` pairs, and hashes session IDs.
 - Global `fetch` communicates with YouTube, Spotify, Apple Music, Deezer, QQ Music, AI providers, and Supabase's PostgREST API.
 - One language (JavaScript) runs on both the browser frontend and the Node backend, sharing normalization and CSV logic cleanly.
@@ -35,8 +35,9 @@ Each file has a single responsibility so students can read one module at a time:
 
 | File | Responsibility | Runs where |
 | :--- | :--- | :--- |
-| [index.html](../index.html) & [styles.css](../styles.css) | Single-page workspace UI, source/destination selectors, review modal | Browser |
-| [app.js](../app.js) | UI state, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
+| [landing.html](../landing.html), [landing.css](../landing.css), [landing.js](../landing.js) | Public marketing page at `/`. Copy is the `COPY` object in `landing.js`. | Browser |
+| [index.html](../index.html) & [styles.css](../styles.css) | Workspace at `/app`: Start, Playlists, Sort & Audit, Move, and History, plus the review modal. Colors follow the system light/dark setting. | Browser |
+| [app.js](../app.js) | UI state, screen switching, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
 | [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, rate-limit queue, transfer engine | Node server |
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
 | [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |
