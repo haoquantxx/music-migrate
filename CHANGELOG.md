@@ -2,6 +2,10 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Review of sorting and migration (no behavior change)
+- **Diagnosis**: [docs/REVIEW-sorting-and-migration.md](docs/REVIEW-sorting-and-migration.md) records why smart sorting and migration still fail on a normal library: unknown songs become Pop, Japanese is read as Chinese, same-title and short-artist matches are accepted, and Transfer all adds weak scores. The note ties those bugs to the November build history and lists fix tickets for the back end and the front end.
+- **Tests**: [review-repro.test.js](review-repro.test.js) adds skipped `node:test` repros. They stay skipped so `npm test` remains green until each fix lands. `package.json` now runs that file alongside [server.test.js](server.test.js).
+
 ## 2026-11-30 — Smart Music Sorting, Vibe-Clash Auditor & Mixed-Playlist Split Engine
 - **Bugfix · Dead organizer button without LLM keys & unchecked mixed catch-all playlists**: Previously `#generate-suggestions` stayed permanently disabled unless `.env` contained an external AI API key, and LLM batches had no automated post-check against dumping incompatible genres into one playlist (such as mixing Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae, Electro-Swing + Film Scores + Trap, Hardstyle inside Techno, or Tropical House inside Electropop).
 - **Feature · Built-in zero-key Smart Sorter & Universal Taxonomy ([smart-sorter.js](smart-sorter.js), [taxonomy.json](taxonomy.json))**: Ported canonical genre anti-decoration normalization, Unicode/orthography vocal-language detection (Kazakh vs Ukrainian vs Russian, CJK, Arabic/Persian, Hebrew, Latin cues), apostrophe/edition duplicate collapse (`canonicalSongKey`), and non-song DJ-set/video quarantine cleanly into zero-dependency Node.js.
