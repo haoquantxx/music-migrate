@@ -33,6 +33,8 @@ Open **SQL Editor → New query** and paste [supabase/schema.sql](../supabase/sc
 | `user_preferences` | That listener’s sorting notes |
 | `user_service_links` | Display name of a connected Spotify, YouTube, or Apple account. No tokens. |
 
+Song rows, labels, plan items, and migration jobs are described in [03b · Per-user library data model](03-data-model.md). They stay unused until `DATA_STORE=supabase`. The SQL to approve for that step is [supabase/migrations/20261130133000_library_model.sql](../supabase/migrations/20261130133000_library_model.sql). It does not change `spotify_quota_states`.
+
 Each of those tables has `user_id uuid references auth.users(id) on delete cascade` and indexes on `user_id`. Row Level Security is forced on. Policies are `to authenticated` and use `(select auth.uid()) = user_id`. Insert and update policies include `with check`, so a row cannot be reassigned to someone else. `anon` has no grants on these tables.
 
 `user_id` is nullable on `transfer_history` and `migration_checkpoints` so older rows can stay in place. New signed-in writes always set it. A null `user_id` does not match `auth.uid()`, so those old rows stay invisible to signed-in people.
