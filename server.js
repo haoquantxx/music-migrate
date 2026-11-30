@@ -792,8 +792,18 @@ async function handleRequest(req,res,url,session){
       return send(res,200,{ok:true,id:playlist?.id||null,name:playlist?.attributes?.name||name,action:'created',count:appleIds.length,skippedExisting:0,url:playlist?.attributes?.url||null,txId:tx.txId});
     }
     if(url.pathname==='/favicon.ico'&&req.method==='GET'){res.writeHead(204);return res.end();}
+    if(url.pathname==='/signin'&&req.method==='GET')return redirect(res,'/auth.html?mode=signin');
+    if(url.pathname==='/signup'&&req.method==='GET')return redirect(res,'/auth.html?mode=signup');
     if(req.method==='GET'){
-      const file=url.pathname==='/'?'/index.html':url.pathname;const allowed=new Set(['/index.html','/styles.css','/app.js','/privacy.html','/terms.html','/auth.html','/auth.css','/auth-ui.js']);if(!allowed.has(file))return send(res,404,{error:'Not found'});let body;try{body=fs.readFileSync(path.join(PUBLIC,file.slice(1)));}catch{return send(res,404,{error:'Not found'});}res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});return res.end(body);
+      // `/` is the public landing page. The workspace is `/app`.
+      // OAuth still redirects to `/?connected=` and `/?auth=`; landing.js sends those on to `/app`.
+      const routes={'/':'/landing.html','/app':'/index.html','/app/':'/index.html'};
+      const file=routes[url.pathname]||url.pathname;
+      const allowed=new Set(['/landing.html','/landing.css','/landing.js','/index.html','/styles.css','/app.js','/privacy.html','/terms.html','/auth.html','/auth.css','/auth-ui.js']);
+      if(!allowed.has(file))return send(res,404,{error:'Not found'});
+      let body;try{body=fs.readFileSync(path.join(PUBLIC,file.slice(1)));}catch{return send(res,404,{error:'Not found'});}
+      res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
+      return res.end(body);
     }
     return send(res,404,{error:'Not found'});
   } catch(error) {console.error(error);const status=error.status||500;return send(res,status,{error:error.message||'Unexpected server error',reason:error.reason||null,retryAfter:error.retryAfter||null,partialTransfer:error.partialTransfer||null});}

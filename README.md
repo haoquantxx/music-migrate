@@ -21,8 +21,10 @@ Requires Node.js 20 or newer. The server uses Node built-ins; no npm packages ne
 
 1. Copy `.env.example` to `.env` and fill in Google, Spotify, and optional Supabase / AI credentials. Apple Music is optional and needs a MusicKit key.
 2. Run `npm start` (or run tests first with `npm test`).
-3. Open `http://127.0.0.1:8787`.
-4. Agree to the Terms and Privacy Policy, connect your source/destination services (or pick **Local CSV / JSON file(s)**), review matches, then create or sync a private destination playlist.
+3. Open `http://127.0.0.1:8787` for the public landing page. The workspace is at `http://127.0.0.1:8787/app`. Sign up and sign in links point at `/signup` and `/signin` (those routes are added with account auth).
+4. In the workspace, start on **Start**: pick a source and a destination, then **Playlists**, **Sort & Audit**, **Move** (review, progress, and matched / needs-review / unmatched results), and **History** (checkpoints and undo). Agree to the Terms and Privacy Policy, connect your services (or pick **CSV / JSON** or a pasted list), review matches, then create or sync a private destination playlist. Appearance follows the system light or dark setting. Notes on how similar products present this flow are in [docs/DESIGN-RESEARCH.md](docs/DESIGN-RESEARCH.md).
+
+Marketing sentences live in the `COPY` object at the top of [landing.js](landing.js). OAuth still returns the browser to `/?connected=` and `/?auth=`; the landing page forwards those queries to `/app`. The backend should point those two redirects at `/app` when sign-in is wired.
 
 ## Smart sorting & vibe-clash auditing (works with 0 AI keys)
 

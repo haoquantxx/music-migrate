@@ -1,0 +1,269 @@
+--- pr4/spotify-quota.js	2026-11-30 15:02:11.109279333 +0900
++++ pr4-fixes/spotify-quota.js	2026-11-30 15:05:32.007888076 +0900
+@@ -13,6 +13,9 @@
+ const DEFAULT_RATE_PER_WINDOW = 12;
+ const DEFAULT_QUOTA_BUDGET = 250;
+ const LONG_QUOTA_RETRY_SECONDS = 180;
++// Spotify does not publish the Development Mode quota window. Without a refill, a budget pause
++// that never hits QUOTA_EXCEEDED would never resume, so the planning budget refills after this long.
++const DEFAULT_BUDGET_WINDOW_MS = 24 * 60 * 60 * 1000;
+ const NEGATIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+ const FREE_META_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+ const DEEZER_GAP_MS = 140;
+@@ -363,6 +366,7 @@
+   maxPerWindow = DEFAULT_RATE_PER_WINDOW,
+   windowMs = WINDOW_MS,
+   budget = DEFAULT_QUOTA_BUDGET,
++  budgetWindowMs = DEFAULT_BUDGET_WINDOW_MS,
+   onChange = () => {},
+ } = {}) {
+   const states = new Map();
+@@ -381,6 +385,7 @@
+       stamps: [],
+       quotaResetAt: 0,
+       callsUsed: 0,
++      budgetWindowStartedAt: 0,
+       learnedBudget: null,
+       blockedUntil: 0,
+       high: [],
+@@ -408,8 +413,15 @@
+     if (state.quotaResetAt && state.quotaResetAt <= t) {
+       state.quotaResetAt = 0;
+       state.callsUsed = 0;
++      state.budgetWindowStartedAt = 0;
+       state.blockedUntil = 0;
+     }
++    // State restored from Supabase or an older file has calls but no window start: start the window now.
++    if (state.callsUsed > 0 && !state.budgetWindowStartedAt) state.budgetWindowStartedAt = t;
++    if (budgetWindowMs > 0 && state.budgetWindowStartedAt && t - state.budgetWindowStartedAt >= budgetWindowMs && !(state.quotaResetAt > t)) {
++      state.callsUsed = 0;
++      state.budgetWindowStartedAt = 0;
++    }
+     const elapsed = Math.max(0, t - state.updatedAt);
+     const rate = limit / window;
+     state.tokens = Math.min(limit, state.tokens + elapsed * rate);
+@@ -429,6 +441,7 @@
+     refresh(state);
+     state.tokens = Math.max(0, state.tokens - 1);
+     state.stamps.push(now());
++    if (!state.budgetWindowStartedAt) state.budgetWindowStartedAt = now();
+     state.callsUsed += 1;
+     onChange();
+   }
+@@ -627,6 +640,7 @@
+       clients[hash] = {
+         quotaResetAt: state.quotaResetAt || 0,
+         callsUsed: state.callsUsed || 0,
++        budgetWindowStartedAt: state.budgetWindowStartedAt || 0,
+         learnedBudget: state.learnedBudget || null,
+       };
+     }
+@@ -643,6 +657,7 @@
+       }
+       state.quotaResetAt = Math.max(state.quotaResetAt, Number(saved.quotaResetAt) || 0);
+       state.callsUsed = Math.max(state.callsUsed, Number(saved.callsUsed) || 0);
++      if (Number(saved.budgetWindowStartedAt) > 0) state.budgetWindowStartedAt = state.budgetWindowStartedAt ? Math.min(state.budgetWindowStartedAt, Number(saved.budgetWindowStartedAt)) : Number(saved.budgetWindowStartedAt);
+       if (saved.learnedBudget) {
+         state.learnedBudget = state.learnedBudget ? Math.min(state.learnedBudget, Number(saved.learnedBudget)) : Number(saved.learnedBudget);
+       }
+@@ -906,11 +921,16 @@
+   return uris;
+ }
+ 
+-async function flushWrites(job, hooks) {
++// minBatch > 1 is used between searches: only full 100-track batches, or playlists whose every
++// track is resolved, are written. Everything else is written at a pause or at the end.
++async function flushWrites(job, hooks, minBatch = 1) {
+   if (!job.write) return 'skipped';
+   for (const playlist of job.playlists) {
+-    const uris = unwrittenUris(playlist);
++    let uris = unwrittenUris(playlist);
+     if (!uris.length) continue;
++    const complete = playlist.tracks.every((track) => track.state === 'resolved');
++    if (!complete && uris.length < minBatch) continue;
++    if (!complete && minBatch > 1) uris = uris.slice(0, Math.floor(uris.length / minBatch) * minBatch);
+     if (hooks.quotaPause?.()) return 'paused';
+     try {
+       const result = await hooks.writePlaylist({
+@@ -993,7 +1013,7 @@
+       if (hooks.onUpdate) await hooks.onUpdate(job);
+       return job;
+     }
+-    const wrote = await flushWrites(job, hooks);
++    const wrote = await flushWrites(job, hooks, WRITE_BATCH);
+     if (wrote === 'paused') {
+       pauseJob(job, { reason: 'quota', pausedUntilMs: hooks.quotaPause?.()?.pausedUntilMs || null, now: now() });
+       if (hooks.onUpdate) await hooks.onUpdate(job);
+@@ -1062,6 +1082,7 @@
+   DEFAULT_RATE_PER_WINDOW,
+   DEFAULT_QUOTA_BUDGET,
+   LONG_QUOTA_RETRY_SECONDS,
++  DEFAULT_BUDGET_WINDOW_MS,
+   NEGATIVE_CACHE_TTL_MS,
+   WRITE_BATCH,
+   SpotifyQuotaError,
+--- pr4/server.js	2026-11-30 15:02:06.017299787 +0900
++++ pr4-fixes/server.js	2026-11-30 15:08:19.090183039 +0900
+@@ -92,6 +92,7 @@
+ const spotifyGate = createSpotifyGate({
+   maxPerWindow: positiveInt(process.env.SPOTIFY_RATE_PER_WINDOW, DEFAULT_RATE_PER_WINDOW, 500),
+   budget: positiveInt(process.env.SPOTIFY_QUOTA_BUDGET, DEFAULT_QUOTA_BUDGET, 100000),
++  budgetWindowMs: positiveInt(process.env.SPOTIFY_BUDGET_WINDOW_HOURS, 24, 24 * 30) * 3600 * 1000,
+   onChange: () => scheduleQuotaFlush(),
+ });
+ spotifyGate.importPersisted(readJsonFile(QUOTA_STATE_PATH, { clients: {} }));
+@@ -143,6 +144,12 @@
+     migrationJobs.set(job.id, job);
+   }
+ }
++// Local hand-off: a sign-in started with /auth/spotify/start?handoff=1 from this machine may be
++// finished in another browser. The OAuth state (24 random bytes, single use, 15 minutes) names the
++// session that started it, so a local runner never needs to read a browser cookie.
++const oauthHandoffs = new Map();
++function pruneHandoffs() { const t = Date.now(); for (const [k, v] of oauthHandoffs) if (v.expiresAt <= t) oauthHandoffs.delete(k); }
++function isLoopback(req) { const a = String(req.socket?.remoteAddress || ''); return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'; }
+ const mime = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml' };
+ 
+ function loadEnv() {
+@@ -785,20 +792,20 @@
+       requireProvider('apple');const input=await bodyJson(req);if(typeof input.musicUserToken!=='string'||input.musicUserToken.length<20||input.musicUserToken.length>10000)return send(res,400,{error:'Apple Music did not return a valid user token.'});session.tokens.apple={userToken:input.musicUserToken};try{const storefront=await appleApi(session,'/v1/me/storefront',{},true);session.accounts={...session.accounts,apple:'Connected Apple Music account',appleStorefront:storefront.data?.[0]?.id||appleConfig().storefront};}catch(error){delete session.tokens.apple;throw error;}return send(res,200,{ok:true,account:session.accounts.apple,storefront:session.accounts.appleStorefront});
+     }
+     if(url.pathname==='/auth/spotify/start'){
+-      requireProvider('spotify',session);const clientId=getSpotifyClientId(session);const state=random(24),verifier=random(48);session.oauth.spotify={state,verifier,clientId};const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
++      requireProvider('spotify',session);const clientId=getSpotifyClientId(session);const state=random(24),verifier=random(48);session.oauth.spotify={state,verifier,clientId};if(url.searchParams.get('handoff')==='1'&&isLoopback(req)){pruneHandoffs();oauthHandoffs.set(state,{sessionId:session.id,expiresAt:Date.now()+15*60*1000});}const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
+       const auth=new URL('https://accounts.spotify.com/authorize');Object.entries({client_id:clientId,response_type:'code',redirect_uri:safeRedirect(process.env.SPOTIFY_REDIRECT_URI,`${BASE}/auth/spotify/callback`),scope:'playlist-read-private playlist-read-collaborative playlist-modify-private',state,code_challenge_method:'S256',code_challenge:challenge}).forEach(([k,v])=>auth.searchParams.set(k,v));return redirect(res,auth.toString());
+     }
+     if(url.pathname==='/auth/google/start'){
+       requireProvider('google');const state=random(24);session.oauth.google={state};const auth=new URL('https://accounts.google.com/o/oauth2/v2/auth');Object.entries({client_id:process.env.GOOGLE_CLIENT_ID,response_type:'code',redirect_uri:safeRedirect(process.env.GOOGLE_REDIRECT_URI,`${BASE}/auth/google/callback`),scope:'https://www.googleapis.com/auth/youtube.readonly',access_type:'offline',include_granted_scopes:'true',prompt:'consent',state}).forEach(([k,v])=>auth.searchParams.set(k,v));return redirect(res,auth.toString());
+     }
+     if(url.pathname.startsWith('/auth/')&&url.pathname.endsWith('/callback')){
+-      const provider=url.pathname.includes('spotify')?'spotify':'google';const pending=session.oauth[provider];if(!pending||url.searchParams.get('state')!==pending.state)return send(res,400,{error:'OAuth state did not match. Start sign-in again.'});if(url.searchParams.has('error'))return redirect(res,`/?auth=${provider}-cancelled`);
++      const provider=url.pathname.includes('spotify')?'spotify':'google';let cbSession=session;const cbState=url.searchParams.get('state');if(provider==='spotify'&&cbState&&cbSession.oauth?.spotify?.state!==cbState){const h=oauthHandoffs.get(cbState);oauthHandoffs.delete(cbState);if(h&&h.expiresAt>Date.now()&&sessions.has(h.sessionId))cbSession=sessions.get(h.sessionId);}const pending=cbSession.oauth[provider];if(!pending||url.searchParams.get('state')!==pending.state)return send(res,400,{error:'OAuth state did not match. Start sign-in again.'});if(url.searchParams.has('error'))return redirect(res,`/?auth=${provider}-cancelled`);
+       const redirectUri=safeRedirect(process.env[provider==='spotify'?'SPOTIFY_REDIRECT_URI':'GOOGLE_REDIRECT_URI'],`${BASE}/auth/${provider}/callback`);const params={grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:redirectUri};let authHeader;
+-      const spClient=provider==='spotify'?(pending.clientId||getSpotifyClientId(session)):null;
++      const spClient=provider==='spotify'?(pending.clientId||getSpotifyClientId(cbSession)):null;
+       if(provider==='spotify'){params.client_id=spClient;params.code_verifier=pending.verifier;}else{params.client_id=process.env.GOOGLE_CLIENT_ID;params.client_secret=process.env.GOOGLE_CLIENT_SECRET;}
+       const token=await jsonFetch(provider==='spotify'?'https://accounts.spotify.com/api/token':'https://oauth2.googleapis.com/token',{method:'POST',spotifyClientId:spClient,headers:{'Content-Type':'application/x-www-form-urlencoded',...(authHeader?{Authorization:authHeader}:{})},body:new URLSearchParams(params)});
+-      session.tokens[provider==='spotify'?'spotify':'google']={accessToken:token.access_token,refreshToken:token.refresh_token||session.tokens[provider==='spotify'?'spotify':'google']?.refreshToken,expiresAt:Date.now()+token.expires_in*1000};session.oauth[provider]=null;
+-      if(provider==='spotify'){let spName='Connected Spotify account',spId=null;try{const me=await spotifyApi(session,'/me');spName=me.display_name||spName;spId=me.id||null;}catch{}session.accounts={...session.accounts,spotify:spName,spotifyUserId:spId};kickSessionJobs(session);}else{const me=await googleApi(session,'channels',{part:'snippet',mine:true});session.accounts={...session.accounts,youtube:me.items?.[0]?.snippet?.title||'Connected YouTube channel'};}
++      cbSession.tokens[provider==='spotify'?'spotify':'google']={accessToken:token.access_token,refreshToken:token.refresh_token||cbSession.tokens[provider==='spotify'?'spotify':'google']?.refreshToken,expiresAt:Date.now()+token.expires_in*1000};cbSession.oauth[provider]=null;
++      if(provider==='spotify'){let spName='Connected Spotify account',spId=null;try{const me=await spotifyApi(cbSession,'/me');spName=me.display_name||spName;spId=me.id||null;}catch{}cbSession.accounts={...cbSession.accounts,spotify:spName,spotifyUserId:spId};kickSessionJobs(cbSession);}else{const me=await googleApi(cbSession,'channels',{part:'snippet',mine:true});cbSession.accounts={...cbSession.accounts,youtube:me.items?.[0]?.snippet?.title||'Connected YouTube channel'};}
+       return redirect(res,`/?connected=${provider}`);
+     }
+     if(url.pathname==='/auth/logout'&&req.method==='POST'){
+--- pr4/package.json	2026-11-30 15:02:11.113279317 +0900
++++ pr4-fixes/package.json	2026-11-30 15:08:31.722042188 +0900
+@@ -5,7 +5,7 @@
+   "description": "Local music playlist transfer app",
+   "scripts": {
+     "start": "node server.js",
+-    "test": "node --test server.test.js spotify-quota.test.js"
++    "test": "node --test server.test.js spotify-quota.test.js transfer-fixes.test.js"
+   },
+   "engines": { "node": ">=20" }
+ }
+--- /dev/null	2026-11-26 18:01:32.906096941 +0900
++++ pr4-fixes/transfer-fixes.test.js	2026-11-30 15:08:31.718042233 +0900
+@@ -0,0 +1,102 @@
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const { runMigration, createSpotifyGate } = require('./spotify-quota');
++
++const okResp = { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}', json: async () => ({}) };
++function hooksFor(writes, budget = 1e6) {
++  return {
++    plan: async () => ({ action: 'search' }),
++    search: async (t) => ({ spotifyCalls: 1, results: [{ id: t.videoId, uri: `spotify:track:${t.videoId}`, title: t.title, artist: t.artist }] }),
++    remainingBudget: () => budget,
++    writePlaylist: async (p) => { writes.push({ name: p.name, n: p.uris.length, existing: Boolean(p.playlistId) }); return { id: `sp-${p.name}` }; },
++  };
++}
++const mk = (n, pfx) => Array.from({ length: n }, (_, i) => ({ videoId: `${pfx}${i}`, title: `Song ${pfx}${i}`, artist: `Artist ${pfx}${i}`, state: 'pending' }));
++
++test('writes go out in 100-track batches or once a playlist is complete, not once per song', async () => {
++  const job = { id: 'j', status: 'running', write: true, estimate: null, playlists: [
++    { playlistId: 'a', title: 'A', tracks: mk(250, 'a'), writtenUris: [] },
++    { playlistId: 'b', title: 'B', tracks: mk(7, 'b'), writtenUris: [] },
++  ] };
++  const writes = [];
++  await runMigration(job, hooksFor(writes));
++  assert.equal(job.status, 'completed');
++  assert.deepEqual(writes.map((w) => `${w.name}:${w.n}`), ['A:100', 'A:100', 'A:50', 'B:7']);
++  assert.equal(job.playlists[0].writtenUris.length, 250);
++  assert.equal(job.playlists[1].writtenUris.length, 7);
++});
++
++test('a budget pause still writes what is matched, and nothing is written twice on resume', async () => {
++  const job = { id: 'j', status: 'running', write: true, estimate: { chunked: true, searchBudget: 3 }, playlists: [
++    { playlistId: 'a', title: 'A', tracks: mk(5, 'a'), writtenUris: [] },
++  ] };
++  const writes = [];
++  await runMigration(job, hooksFor(writes));
++  assert.equal(job.pauseReason, 'budget');
++  assert.equal(job.playlists[0].writtenUris.length, 3);
++  job.estimate = null;
++  job.playlists[0].spotifyPlaylistId = 'sp-A';
++  await runMigration(job, hooksFor(writes));
++  assert.equal(job.status, 'completed');
++  assert.deepEqual(writes.map((w) => w.n), [3, 2]);
++  assert.equal(new Set(job.playlists[0].writtenUris).size, 5);
++});
++
++test('the planning budget refills after the budget window even without QUOTA_EXCEEDED', async () => {
++  let clock = 1_000_000;
++  const gate = createSpotifyGate({ now: () => clock, sleep: async (ms) => { clock += ms; }, budget: 3, budgetWindowMs: 3600_000, fetchImpl: async () => okResp });
++  for (let i = 0; i < 3; i++) await gate.request({ clientId: 'c', priority: 'low', url: 'https://api.spotify.com/v1/search?q=x' });
++  assert.equal(gate.remainingBudget('c'), 0);
++  clock += 3599_000;
++  assert.equal(gate.remainingBudget('c'), 0);
++  clock += 2_000;
++  assert.equal(gate.remainingBudget('c'), 3);
++  const saved = gate.exportPersisted();
++  const again = createSpotifyGate({ now: () => clock, budget: 3, budgetWindowMs: 3600_000, fetchImpl: async () => okResp });
++  again.importPersisted(saved);
++  assert.equal(again.remainingBudget('c'), 3);
++});
++
++test('budget restored without a window start (Supabase hydrate) still refills', () => {
++  let clock = 5_000_000;
++  const gate = createSpotifyGate({ now: () => clock, budget: 3, budgetWindowMs: 3600_000, fetchImpl: async () => okResp });
++  gate.hydrate('c', { calls_used: 3 });
++  assert.equal(gate.remainingBudget('c'), 0);
++  clock += 3601_000;
++  assert.equal(gate.remainingBudget('c'), 3);
++});
++
++test('a hand-off sign-in started by a local runner lands on the runner session, not the browser', async () => {
++  process.env.SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID || 'TestClientId1234567890';
++  const { server } = require('./server');
++  const realFetch = globalThis.fetch;
++  await new Promise((r) => server.listen(0, '127.0.0.1', r));
++  const base = `http://127.0.0.1:${server.address().port}`;
++  try {
++    const runner = (await realFetch(`${base}/api/status`)).headers.get('set-cookie').split(';')[0];
++    const browser = (await realFetch(`${base}/api/status`)).headers.get('set-cookie').split(';')[0];
++    const start = await realFetch(`${base}/auth/spotify/start?handoff=1`, { headers: { Cookie: runner }, redirect: 'manual' });
++    assert.equal(start.status, 302);
++    const loc = new URL(start.headers.get('location'));
++    assert.equal(loc.host, 'accounts.spotify.com');
++    const state = loc.searchParams.get('state');
++    const bad = await realFetch(`${base}/auth/spotify/callback?code=x&state=nope`, { headers: { Cookie: browser }, redirect: 'manual' });
++    assert.equal(bad.status, 400);
++    globalThis.fetch = async (url, opts) => {
++      const u = String(url);
++      if (u.startsWith('http://127.0.0.1')) return realFetch(url, opts);
++      if (u.includes('accounts.spotify.com/api/token')) return new Response(JSON.stringify({ access_token: 'a', refresh_token: 'r', expires_in: 3600 }), { status: 200 });
++      if (u.includes('api.spotify.com/v1/me')) return new Response(JSON.stringify({ id: 'u1', display_name: 'Owner' }), { status: 200 });
++      throw new Error('unexpected fetch ' + u);
++    };
++    const cb = await realFetch(`${base}/auth/spotify/callback?code=x&state=${encodeURIComponent(state)}`, { headers: { Cookie: browser }, redirect: 'manual' });
++    assert.equal(cb.status, 302);
++    assert.equal((await (await realFetch(`${base}/api/status`, { headers: { Cookie: runner } })).json()).spotify, true);
++    assert.equal((await (await realFetch(`${base}/api/status`, { headers: { Cookie: browser } })).json()).spotify, false);
++    const replay = await realFetch(`${base}/auth/spotify/callback?code=x&state=${encodeURIComponent(state)}`, { headers: { Cookie: browser }, redirect: 'manual' });
++    assert.equal(replay.status, 400);
++  } finally {
++    globalThis.fetch = realFetch;
++    await new Promise((r) => server.close(r));
++  }
++});

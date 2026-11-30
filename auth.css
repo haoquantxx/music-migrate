@@ -1,225 +1,152 @@
-/* Account pages and the corner account menu.
-   Visual direction matches the calm ink-and-canvas workspace.
-   Selectors are prefixed so they do not collide with styles.css. */
+/* Account pages. Same dark screen and violet accent as the landing hero. */
 
 :root {
-  color-scheme: light;
-  --mm-canvas: #f5f5f7;
-  --mm-surface: #ffffff;
-  --mm-ink: #1d1d1f;
-  --mm-muted: #6e6e73;
-  --mm-line: rgba(0, 0, 0, 0.1);
-  --mm-accent: #1d1d1f;
-  --mm-accent-ink: #ffffff;
-  --mm-soft: rgba(0, 0, 0, 0.05);
-  --mm-danger: #a32626;
-  --mm-danger-soft: #fdecec;
-  --mm-good: #146c43;
-  --mm-good-soft: #e5f6ec;
-  --mm-shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 18px 50px rgba(0, 0, 0, 0.08);
-  --mm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, "Helvetica Neue", "Noto Sans KR", "PingFang SC", sans-serif;
+  color-scheme: dark;
+  --canvas: #07070d;
+  --ink: #f7f7fb;
+  --muted: rgba(247, 247, 251, 0.72);
+  --line: rgba(255, 255, 255, 0.16);
+  --accent: #c4b5fd;
+  --accent-ink: #1c1c1e;
+  --accent-strong: #5b35f5;
+  --soft: rgba(255, 255, 255, 0.06);
+  --good: #7ddea8;
+  --danger: #ff9a9a;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, "Helvetica Neue", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "PingFang SC", "Hiragino Sans", "Noto Sans SC", "Noto Sans JP", "Source Han Sans", sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --mm-canvas: #1c1c1e;
-    --mm-surface: #2c2c2e;
-    --mm-ink: #f5f5f7;
-    --mm-muted: #aeaeb2;
-    --mm-line: rgba(255, 255, 255, 0.12);
-    --mm-accent: #f5f5f7;
-    --mm-accent-ink: #1c1c1e;
-    --mm-soft: rgba(255, 255, 255, 0.08);
-    --mm-danger: #ff9a9a;
-    --mm-danger-soft: rgba(196, 64, 64, 0.24);
-    --mm-good: #7ddea8;
-    --mm-good-soft: rgba(48, 168, 104, 0.2);
-    --mm-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  }
-}
-
-.mm-auth-page {
+* { box-sizing: border-box; }
+body.mm-auth-page {
   margin: 0;
   min-height: 100vh;
-  display: grid;
-  place-items: center;
-  background: var(--mm-canvas);
-  color: var(--mm-ink);
-  font-family: var(--mm-font);
-  font-size: 16px;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 17px;
   line-height: 1.5;
+  background:
+    radial-gradient(520px 420px at 12% 18%, rgba(255, 45, 45, 0.35), transparent 60%),
+    radial-gradient(640px 480px at 88% 8%, rgba(91, 53, 245, 0.7), transparent 62%),
+    radial-gradient(420px 320px at 70% 90%, rgba(29, 185, 84, 0.22), transparent 64%),
+    var(--canvas);
 }
+body.mm-auth-page a { color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.mm-auth-card {
-  width: min(440px, calc(100% - 32px));
-  margin: 32px auto;
-  padding: 32px 28px 24px;
-  background: var(--mm-surface);
-  border: 1px solid var(--mm-line);
-  border-radius: 24px;
-  box-shadow: var(--mm-shadow);
+.site-header {
+  width: min(1180px, calc(100% - 48px));
+  margin: 0 auto;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
-
-.mm-brand {
+.brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 22px;
-  color: var(--mm-ink);
+  color: var(--ink);
   font-weight: 700;
-  font-size: 20px;
   letter-spacing: -0.04em;
+  font-size: 20px;
   text-decoration: none;
 }
-
-.mm-brand-mark {
+.brand-mark {
   width: 32px;
   height: 32px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: var(--mm-accent);
-  color: var(--mm-accent-ink);
+  background: linear-gradient(145deg, #fb5c74, #6b4dff);
+  color: #fff;
 }
+.brand-mark svg { width: 18px; height: 18px; }
+.header-nav { display: flex; align-items: center; gap: 8px; }
+.text-link { text-decoration: none; font-weight: 600; padding: 8px 12px; }
+.btn, .mm-auth-submit, .mm-account-button, .mm-account-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: 600 15px var(--font);
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.mm-auth-submit { width: 100%; background: var(--accent); color: var(--accent-ink); }
+.mm-auth-submit[disabled] { opacity: 0.65; cursor: wait; }
 
+main {
+  width: min(480px, calc(100% - 32px));
+  margin: 24px auto 48px;
+}
+.mm-auth-card {
+  padding: 28px 28px 22px;
+  border-radius: 22px;
+  background: rgba(18, 18, 28, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+}
 .mm-auth-card h1 {
   margin: 0 0 8px;
-  font-size: 32px;
-  line-height: 1.1;
+  font-size: clamp(32px, 5vw, 44px);
+  line-height: 1.05;
   letter-spacing: -0.04em;
 }
-
-.mm-auth-card p,
-.mm-auth-note {
-  margin: 0 0 18px;
-  color: var(--mm-muted);
-}
-
-.mm-auth-form {
-  display: grid;
-  gap: 12px;
-}
-
+.mm-auth-card p, .mm-auth-note { margin: 0 0 18px; color: var(--muted); }
+.mm-auth-form { display: grid; gap: 12px; }
 .mm-auth-form label {
   display: grid;
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--mm-muted);
+  color: var(--muted);
 }
-
 .mm-auth-form input {
   width: 100%;
-  box-sizing: border-box;
   min-height: 46px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid var(--mm-line);
-  background: var(--mm-canvas);
-  color: var(--mm-ink);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
   font: inherit;
 }
-
-.mm-auth-form input:focus-visible,
-.mm-auth-submit:focus-visible,
-.mm-account-button:focus-visible,
-.mm-auth-links a:focus-visible {
-  outline: 2px solid var(--mm-accent);
-  outline-offset: 2px;
-}
-
-.mm-auth-submit,
-.mm-account-button,
-.mm-account-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--mm-accent);
-  color: var(--mm-accent-ink);
-  font: 600 15px var(--mm-font);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.mm-auth-submit[disabled] {
-  opacity: 0.6;
-  cursor: wait;
-}
-
-.mm-auth-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 14px;
-}
-
-.mm-auth-links a,
-.mm-auth-foot a {
-  color: var(--mm-ink);
-  font-weight: 600;
-}
-
+.mm-auth-links { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; }
+.mm-auth-links a, .mm-auth-foot a { font-weight: 600; }
 .mm-auth-message {
   margin: 0 0 14px;
   padding: 12px 14px;
   border-radius: 14px;
-  background: var(--mm-soft);
-  color: var(--mm-ink);
+  background: var(--soft);
 }
+.mm-auth-message.is-error { background: rgba(196, 64, 64, 0.24); color: var(--danger); }
+.mm-auth-message.is-good { background: rgba(48, 168, 104, 0.2); color: var(--good); }
+.mm-auth-foot { margin: 22px 0 0; font-size: 14px; color: var(--muted); }
 
-.mm-auth-message.is-error {
-  background: var(--mm-danger-soft);
-  color: var(--mm-danger);
-}
-
-.mm-auth-message.is-good {
-  background: var(--mm-good-soft);
-  color: var(--mm-good);
-}
-
-.mm-auth-foot {
-  margin: 22px 0 0;
-  font-size: 13px;
-  color: var(--mm-muted);
-}
-
-.mm-account {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
+.mm-account { display: flex; align-items: center; gap: 8px; }
 .mm-account-email {
   max-width: 28vw;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
-
-.mm-account-button.is-quiet,
-.mm-account-link.is-quiet {
-  min-height: 36px;
-  padding: 0 12px;
-  background: var(--mm-surface);
-  color: var(--mm-ink);
-  border: 1px solid var(--mm-line);
-  box-shadow: var(--mm-shadow);
-}
-
-#mm-account-menu {
-  display: flex;
-  align-items: center;
+.mm-account-button.is-quiet, .mm-account-link.is-quiet {
+  min-height: 40px;
+  background: transparent;
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 @media (max-width: 640px) {
+  .site-header { width: min(1180px, calc(100% - 28px)); }
   .mm-account-email { display: none; }
-  .mm-auth-card { padding: 24px 18px; }
-  .mm-auth-card h1 { font-size: 28px; }
+  .mm-auth-card { padding: 22px 18px; }
 }

@@ -43,7 +43,7 @@
       menu.querySelector('#mm-signout').addEventListener('click', signOut);
       return;
     }
-    menu.innerHTML = `<div class="mm-account"><a class="mm-account-link is-quiet" href="/auth.html?mode=signin">Sign in</a><a class="mm-account-link" href="/auth.html?mode=signup">Sign up</a></div>`;
+    menu.innerHTML = `<div class="mm-account"><a class="mm-account-link is-quiet" href="/signin">Sign in</a><a class="mm-account-link" href="/signup">Sign up</a></div>`;
   }
 
   function message(text, kind) {
@@ -57,18 +57,18 @@
     const errorCode = new URLSearchParams(location.search).get('error');
     const preset = errorCode === 'link' ? 'That link is invalid or expired. Request a new one.' : '';
     if (account?.email && current !== 'reset') {
-      root.innerHTML = `${message(state.text, state.kind)}<h1>Your account</h1><p class="mm-auth-note">${escapeHtml(account.email)}</p><button class="mm-auth-submit" type="button" id="mm-signout-page">Sign out</button><div class="mm-auth-links"><a href="/">Go to the workspace</a></div>`;
+      root.innerHTML = `${message(state.text, state.kind)}<h1>Your account</h1><p class="mm-auth-note">${escapeHtml(account.email)}</p><button class="mm-auth-submit" type="button" id="mm-signout-page">Sign out</button><div class="mm-auth-links"><a href="/app">Go to the workspace</a></div>`;
       root.querySelector('#mm-signout-page').addEventListener('click', signOut);
       return;
     }
     if (current === 'signup') {
-      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Create an account</h1><p class="mm-auth-note">You can import and sort without an account. Sign up to save playlists and migrate them.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="mm-auth-submit" type="submit">Create account</button></form><div class="mm-auth-links"><a href="/auth.html?mode=signin">Already have an account? Sign in</a></div>`;
+      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Create an account</h1><p class="mm-auth-note">You can import and sort without an account. Sign up to save playlists and migrate them.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="mm-auth-submit" type="submit">Create account</button></form><div class="mm-auth-links"><a href="/signin">Already have an account? Sign in</a></div>`;
     } else if (current === 'forgot') {
-      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Reset password</h1><p class="mm-auth-note">We will email a reset link if an account exists for that address.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><button class="mm-auth-submit" type="submit">Send reset link</button></form><div class="mm-auth-links"><a href="/auth.html?mode=signin">Back to sign in</a></div>`;
+      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Reset password</h1><p class="mm-auth-note">We will email a reset link if an account exists for that address.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><button class="mm-auth-submit" type="submit">Send reset link</button></form><div class="mm-auth-links"><a href="/signin">Back to sign in</a></div>`;
     } else if (current === 'reset') {
       root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Choose a new password</h1><p class="mm-auth-note">${account?.email ? `Updating the password for ${escapeHtml(account.email)}.` : 'Open the link from your email to continue.'}</p><form class="mm-auth-form" id="mm-auth-form"><label>New password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="mm-auth-submit" type="submit">Update password</button></form>`;
     } else {
-      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Sign in</h1><p class="mm-auth-note">Use the email and password for your migrate account. Music-service sign-in stays separate.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="mm-auth-submit" type="submit">Sign in</button></form><div class="mm-auth-links"><a href="/auth.html?mode=signup">Create an account</a><a href="/auth.html?mode=forgot">Forgot password</a></div>`;
+      root.innerHTML = `${message(state.text || preset, state.kind || (preset ? 'error' : ''))}<h1>Sign in</h1><p class="mm-auth-note">Use the email and password for your migrate account. Music-service sign-in stays separate.</p><form class="mm-auth-form" id="mm-auth-form"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="mm-auth-submit" type="submit">Sign in</button></form><div class="mm-auth-links"><a href="/signup">Create an account</a><a href="/auth.html?mode=forgot">Forgot password</a></div>`;
     }
     root.querySelector('#mm-auth-form')?.addEventListener('submit', onSubmit);
   }
@@ -82,7 +82,7 @@
     }
     account = null;
     renderMenu();
-    if (root) location.href = '/auth.html?mode=signin';
+    if (root) location.href = '/signin';
     else location.reload();
   }
 
@@ -154,7 +154,7 @@
     }
     if (session.configured === false && root) {
       renderMenu();
-      root.innerHTML = `<h1>Accounts are not ready</h1><p class="mm-auth-note">The server owner still needs to add Supabase URL and anon key in the server environment.</p><div class="mm-auth-links"><a href="/">Back to the workspace</a></div>`;
+      root.innerHTML = `<h1>Accounts aren't set up on this server yet</h1><p class="mm-auth-note">Add SUPABASE_URL and SUPABASE_ANON_KEY on the server, then reload this page.</p>`;
       return;
     }
     renderMenu();
