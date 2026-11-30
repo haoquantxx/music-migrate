@@ -233,15 +233,24 @@ function createSupabaseStore(options = {}) {
   async function loadQuotaStates(quotaMap) {
     if (!getConfig().configured || !quotaMap) return 0;
     try {
-      const rows = await rest(
-        `spotify_quota_states?quota_reset_at=gt.${Date.now()}&select=client_id,quota_reset_at`
-      );
+      let rows = null;
+      try {
+        rows = await rest('spotify_quota_states?select=client_id,quota_reset_at,calls_used,learned_budget');
+      } catch (error) {
+        rows = await rest(`spotify_quota_states?quota_reset_at=gt.${Date.now()}&select=client_id,quota_reset_at`);
+        if (!rows) throw error;
+      }
       if (!Array.isArray(rows)) return 0;
       let count = 0;
       for (const row of rows) {
         const key = row.client_id || '__default__';
-        const prev = quotaMap.get(key) || { retryAt: 0, quotaResetAt: 0, lastRequestAt: 0, queue: Promise.resolve() };
-        prev.quotaResetAt = Math.max(prev.quotaResetAt, Number(row.quota_reset_at) || 0);
+        const prev = quotaMap.get(key) || { retryAt: 0, quotaResetAt: 0, callsUsed: 0, learnedBudget: null };
+        prev.quotaResetAt = Math.max(prev.quotaResetAt || 0, Number(row.quota_reset_at) || 0);
+        prev.callsUsed = Math.max(prev.callsUsed || 0, Number(row.calls_used) || 0);
+        if (row.learned_budget) {
+          const learned = Number(row.learned_budget);
+          prev.learnedBudget = prev.learnedBudget ? Math.min(prev.learnedBudget, learned) : learned;
+        }
         quotaMap.set(key, prev);
         count += 1;
       }
@@ -252,23 +261,38 @@ function createSupabaseStore(options = {}) {
     }
   }
 
-  async function saveQuotaReset(clientId, quotaResetAt) {
+  async function saveQuotaReset(clientId, quotaResetAt, extra = {}) {
     if (!getConfig().configured) return false;
     const key = clientId || '__default__';
+    const legacy = {
+      client_id: key,
+      quota_reset_at: Number(quotaResetAt) || 0,
+      updated_at: new Date().toISOString(),
+    };
+    const full = {
+      ...legacy,
+      calls_used: Number(extra.callsUsed) || 0,
+      learned_budget: extra.learnedBudget || null,
+    };
     try {
       await rest('spotify_quota_states?on_conflict=client_id', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify({
-          client_id: key,
-          quota_reset_at: Number(quotaResetAt) || 0,
-          updated_at: new Date().toISOString(),
-        }),
+        body: JSON.stringify(full),
       });
       return true;
     } catch (error) {
-      warnOnce('saveQuotaReset', error);
-      return false;
+      try {
+        await rest('spotify_quota_states?on_conflict=client_id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(legacy),
+        });
+        return true;
+      } catch (fallbackError) {
+        warnOnce('saveQuotaReset', fallbackError);
+        return false;
+      }
     }
   }
 
@@ -277,27 +301,38 @@ function createSupabaseStore(options = {}) {
     const sid = hashSessionId(sessionId);
     const rawKey = checkpoint.checkpointKey || `${checkpoint.destination}:${checkpoint.source}:${checkpoint.playlistId}`;
     const ckKey = rawKey.startsWith(`${sid}:`) ? rawKey : `${sid}:${rawKey}`;
+    const row = {
+      checkpoint_key: ckKey,
+      session_id: sid,
+      source: checkpoint.source,
+      playlist_id: checkpoint.playlistId,
+      playlist_title: checkpoint.title || '',
+      destination: checkpoint.destination,
+      matched_tracks: checkpoint.tracks || [],
+      total_tracks: checkpoint.totalSourceTracks || 0,
+      stopped_at: checkpoint.stoppedAtIndex || 0,
+      updated_at: new Date().toISOString(),
+    };
+    const writeRow = async (body) => rest('migration_checkpoints?on_conflict=checkpoint_key', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(body),
+    });
     try {
-      await rest('migration_checkpoints?on_conflict=checkpoint_key', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify({
-          checkpoint_key: ckKey,
-          session_id: sid,
-          source: checkpoint.source,
-          playlist_id: checkpoint.playlistId,
-          playlist_title: checkpoint.title || '',
-          destination: checkpoint.destination,
-          matched_tracks: checkpoint.tracks || [],
-          total_tracks: checkpoint.totalSourceTracks || 0,
-          stopped_at: checkpoint.stoppedAtIndex || 0,
-          updated_at: new Date().toISOString(),
-        }),
+      await writeRow({
+        ...row,
+        status: checkpoint.status || (checkpoint.partial ? 'paused' : 'completed'),
+        paused_until: checkpoint.pausedUntilMs || null,
       });
       return true;
     } catch (error) {
-      warnOnce('saveCheckpoint', error);
-      return false;
+      try {
+        await writeRow(row);
+        return true;
+      } catch (fallbackError) {
+        warnOnce('saveCheckpoint', fallbackError || error);
+        return false;
+      }
     }
   }
 

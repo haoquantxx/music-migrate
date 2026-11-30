@@ -40,11 +40,11 @@ Every live transfer records a transaction (`tx_id`, `action`, `playlist_id`, `ad
 
 ## 3. Partial Checkpoints on Interruptions
 
-If `POST /api/match` hits `429 QUOTA_EXCEEDED` after matching part of a playlist (for example track 140 of 200), the server:
+If Spotify returns a long `429 QUOTA_EXCEEDED` (or the planning budget is used up) while a migration is in progress, the server:
 
-1. Saves all 140 resolved tracks in `migration_checkpoints` (and caches each resolved song in `track_match_cache`).
-2. Returns `{ partial: true, tracks: ... }` so the user can review and transfer those 140 tracks right away instead of losing progress.
-3. Exposes saved checkpoints in `#saved-checkpoints` via `GET /api/checkpoints` so they can be reviewed cleanly after a page refresh or server restart.
+1. Saves every song already resolved in `migration-jobs.json` and in `migration_checkpoints` (and caches each resolved song in `track_match_cache`).
+2. Returns the resolved songs from `POST /api/match` with `partial: true`, `pauseReason`, `pausedUntil`, `resolved`, and `pending`, so those songs can be transferred without waiting for the rest.
+3. Continues the same job automatically when the recorded deadline passes. A restart reloads the job file. Songs already resolved are not searched again. `GET /api/migrations/:id` is the status view for that job.
 
 ---
 
