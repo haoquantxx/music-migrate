@@ -2,6 +2,13 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Batch playlist writes, budget refill, and job reattach
+- **Bugfix · One write per newly matched song**: A 3,187-row library was about to spend one playlist-item call per song. Writes now wait for a full 100-track batch, for the playlist to be fully resolved, or for the job to pause or finish. New playlists are created private in the create call, without a second request.
+- **Bugfix · Planning budget never came back**: The 250-call budget only reset after a real `QUOTA_EXCEEDED`, so a job that stopped under that budget stayed paused. It now refills after `SPOTIFY_BUDGET_WINDOW_HOURS` (default 24), and the window start is stored with the quota file.
+- **Bugfix · A new login lost a paused job**: Jobs were tied to the 12-hour session cookie. They now reattach by Spotify user id, and a different user still gets 404.
+- **Feature · Optional catalog market**: When `SPOTIFY_MARKET` or the account country is known, it is part of the search and the cache key. The app does not require the `user-read-private` scope, so a missing market leaves the old search behavior in place.
+- Re-run [supabase/schema.sql](supabase/schema.sql) on an existing database. The new columns are added with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`: `spotify_quota_states.calls_used`, `spotify_quota_states.learned_budget`, `migration_checkpoints.status`, and `migration_checkpoints.paused_until`.
+
 ## 2026-11-30 — Spotify quota pacing, one search per song, and resumable migrations
 - **Bugfix · Searches still blew the Development Mode quota**: The 320ms queue, Deezer pre-tag, and checkpoints still allowed two or three `/v1/search` calls per song, treated a short 429 like an 8-hour `QUOTA_EXCEEDED`, and searched resolved songs again when a job restarted. A roughly 3,000-row library could spend 3,000–9,000 searches against about 30 playlist writes.
 - **Feature · One query, shared cache, and dedupe** ([spotify-quota.js](spotify-quota.js), [server.js](server.js)): Each recording is resolved once. The cache lives in memory, `spotify-search-cache.json`, and Supabase. Deezer and MusicBrainz supply ISRCs before Spotify. The Spotify call is a single `isrc:` or `track:"…" artist:"…"` query, and an empty result is not repeated for 24 hours. Duplicate rows inside and across playlists reuse that result. On a 3,000-row library with about a third of the rows repeating a song, that is about 2,000 searches the first time (roughly 3–4.5× fewer) and about zero searches for anything already resolved on a resume or a second run.

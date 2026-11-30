@@ -18,6 +18,7 @@ const FREE_META_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEEZER_GAP_MS = 140;
 const MUSICBRAINZ_GAP_MS = 1100;
 const WRITE_BATCH = 100;
+const DEFAULT_BUDGET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 class SpotifyQuotaError extends Error {
   constructor(message, details = {}) {
@@ -91,12 +92,20 @@ function dedupeTracks(tracks = []) {
   };
 }
 
-function aliasKeys(identity, query) {
-  const keys = [`id:${identity.key}`];
-  if (query) keys.push(`q:${query}`);
-  if (identity.isrc) keys.push(`isrc:${identity.isrc}`);
-  if (identity.title || identity.artist) keys.push(`ta:${identity.title}|${identity.artist}`);
-  keys.push(JSON.stringify([identity.isrc || '', identity.title || '', identity.artist || '']));
+function optionalMarket(value) {
+  const market = String(value || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(market) ? market : '';
+}
+
+function aliasKeys(identity, query, market = '') {
+  const suffix = market ? `|m=${market}` : '';
+  const keys = [`id:${identity.key}${suffix}`];
+  if (query) keys.push(`q:${query}${suffix}`);
+  if (identity.isrc) keys.push(`isrc:${identity.isrc}${suffix}`);
+  if (identity.title || identity.artist) keys.push(`ta:${identity.title}|${identity.artist}${suffix}`);
+  keys.push(market
+    ? JSON.stringify([identity.isrc || '', identity.title || '', identity.artist || '', market])
+    : JSON.stringify([identity.isrc || '', identity.title || '', identity.artist || '']));
   return [...new Set(keys)];
 }
 
@@ -137,8 +146,8 @@ function createMatchCache({
     return null;
   }
 
-  async function getSpotify(identity, query) {
-    for (const key of aliasKeys(identity, query)) {
+  async function getSpotify(identity, query, market = '') {
+    for (const key of aliasKeys(identity, query, market)) {
       const entry = await readKey(key);
       if (entry && Array.isArray(entry.results)) {
         return {
@@ -151,8 +160,8 @@ function createMatchCache({
     return { hit: null, results: null, entry: null };
   }
 
-  function remember(identity, query, entry, meta = {}) {
-    for (const key of aliasKeys(identity, query)) {
+  function remember(identity, query, entry, meta = {}, market = '') {
+    for (const key of aliasKeys(identity, query, market)) {
       memory.set(key, entry);
       void saveRemote(key, entry.kind || 'spotify', entry, meta);
     }
@@ -363,12 +372,14 @@ function createSpotifyGate({
   maxPerWindow = DEFAULT_RATE_PER_WINDOW,
   windowMs = WINDOW_MS,
   budget = DEFAULT_QUOTA_BUDGET,
+  budgetWindowMs = DEFAULT_BUDGET_WINDOW_MS,
   onChange = () => {},
 } = {}) {
   const states = new Map();
   const limit = Math.max(1, Math.min(500, Number(maxPerWindow) || DEFAULT_RATE_PER_WINDOW));
   const window = Math.max(1000, Number(windowMs) || WINDOW_MS);
   const planningBudget = Math.max(1, Number(budget) || DEFAULT_QUOTA_BUDGET);
+  const budgetWindow = Math.max(60_000, Number(budgetWindowMs) || DEFAULT_BUDGET_WINDOW_MS);
 
   function hashId(clientId) {
     return crypto.createHash('sha256').update(String(clientId || '__default__')).digest('hex');
@@ -382,6 +393,7 @@ function createSpotifyGate({
       quotaResetAt: 0,
       callsUsed: 0,
       learnedBudget: null,
+      budgetWindowStartedAt: now(),
       blockedUntil: 0,
       high: [],
       low: [],
@@ -405,10 +417,15 @@ function createSpotifyGate({
 
   function refresh(state) {
     const t = now();
+    if (!state.budgetWindowStartedAt) state.budgetWindowStartedAt = t;
     if (state.quotaResetAt && state.quotaResetAt <= t) {
       state.quotaResetAt = 0;
       state.callsUsed = 0;
       state.blockedUntil = 0;
+      state.budgetWindowStartedAt = t;
+    } else if (t - state.budgetWindowStartedAt >= budgetWindow) {
+      state.callsUsed = 0;
+      state.budgetWindowStartedAt = t;
     }
     const elapsed = Math.max(0, t - state.updatedAt);
     const rate = limit / window;
@@ -596,6 +613,7 @@ function createSpotifyGate({
       windowLimit: limit,
       windowUsed: state.stamps.length,
       mode: 'development',
+      budgetResetsAt: new Date(state.budgetWindowStartedAt + budgetWindow).toISOString(),
     };
   }
 
@@ -606,6 +624,7 @@ function createSpotifyGate({
       quotaResetAt: state.quotaResetAt,
       callsUsed: state.callsUsed,
       learnedBudget: state.learnedBudget,
+      budgetWindowStartedAt: state.budgetWindowStartedAt,
     };
   }
 
@@ -619,6 +638,8 @@ function createSpotifyGate({
     if (Number.isFinite(learned) && learned > 0) {
       state.learnedBudget = state.learnedBudget ? Math.min(state.learnedBudget, learned) : learned;
     }
+    const windowStart = Number(saved.budgetWindowStartedAt ?? saved.budget_window_started_at);
+    if (Number.isFinite(windowStart) && windowStart > 0) state.budgetWindowStartedAt = windowStart;
   }
 
   function exportPersisted() {
@@ -628,6 +649,7 @@ function createSpotifyGate({
         quotaResetAt: state.quotaResetAt || 0,
         callsUsed: state.callsUsed || 0,
         learnedBudget: state.learnedBudget || null,
+        budgetWindowStartedAt: state.budgetWindowStartedAt || 0,
       };
     }
     return { clients };
@@ -646,6 +668,8 @@ function createSpotifyGate({
       if (saved.learnedBudget) {
         state.learnedBudget = state.learnedBudget ? Math.min(state.learnedBudget, Number(saved.learnedBudget)) : Number(saved.learnedBudget);
       }
+      const windowStart = Number(saved.budgetWindowStartedAt);
+      if (Number.isFinite(windowStart) && windowStart > 0) state.budgetWindowStartedAt = windowStart;
     }
   }
 
@@ -660,18 +684,20 @@ function createSpotifyGate({
     exportPersisted,
     importPersisted,
     hashId,
+    budgetWindowMs: budgetWindow,
   };
 }
 
-function createCatalogResolver({ cache, freeCatalog, spotifyRequest, clientId }) {
+function createCatalogResolver({ cache, freeCatalog, spotifyRequest, clientId, market = '' }) {
   const inflight = new Map();
+  const resolvedMarket = optionalMarket(market);
 
   async function plan(track) {
     const identity = trackIdentity(track);
     if (identity.uri) {
       return { action: 'done', identity, results: [directUriCandidate(track, identity)], fromCache: false, spotifyCalls: 0 };
     }
-    const cached = await cache.getSpotify(identity, null);
+    const cached = await cache.getSpotify(identity, null, resolvedMarket);
     if (cached.hit === 'positive' || cached.hit === 'negative') {
       return { action: 'done', identity, results: cached.results, fromCache: true, spotifyCalls: 0 };
     }
@@ -686,7 +712,7 @@ function createCatalogResolver({ cache, freeCatalog, spotifyRequest, clientId })
       if (found?.isrc) {
         source = { ...track, isrc: found.isrc, durationMs: track.durationMs || found.durationMs || null };
         effective = trackIdentity(source);
-        const again = await cache.getSpotify(effective, null);
+        const again = await cache.getSpotify(effective, null, resolvedMarket);
         if (again.hit) {
           return { results: again.results, fromCache: true, spotifyCalls: 0, identity: effective };
         }
@@ -694,16 +720,16 @@ function createCatalogResolver({ cache, freeCatalog, spotifyRequest, clientId })
     }
     const query = buildSpotifySearchQuery(effective.cleaned);
     if (!query) return { results: [], fromCache: false, spotifyCalls: 0, identity: effective };
-    const exact = await cache.getSpotify(effective, query.q);
+    const exact = await cache.getSpotify(effective, query.q, resolvedMarket);
     if (exact.hit) return { results: exact.results, fromCache: true, spotifyCalls: 0, identity: effective };
-    const data = await spotifyRequest({ query: query.q, clientId });
+    const data = await spotifyRequest({ query: query.q, clientId, market: resolvedMarket });
     const results = (data.tracks?.items || []).map(mapSpotifyTrack).filter(Boolean);
-    const entry = { complete: true, ts: Date.now(), results, negative: results.length === 0, query: query.q };
+    const entry = { complete: true, ts: Date.now(), results, negative: results.length === 0, query: query.q, market: resolvedMarket };
     cache.remember(effective, query.q, entry, {
       isrc: effective.isrc || '',
       titleNorm: effective.title,
       artistNorm: effective.artist,
-    });
+    }, resolvedMarket);
     return { results, fromCache: false, spotifyCalls: 1, identity: effective };
   }
 
@@ -787,7 +813,10 @@ function buildNotice(job) {
     const when = job.pausedUntil ? `until ${job.pausedUntil}` : 'until Spotify resets the quota';
     return `Spotify quota is used up. Matching is paused ${when}. ${summary.resolved} songs are already matched and nothing was discarded.`;
   }
-  if (job.pauseReason === 'budget') return job.estimate?.message || 'This migration is running in chunks so it stays inside the Spotify budget.';
+  if (job.pauseReason === 'budget') {
+    const when = job.pausedUntil ? ` The next chunk can start after ${job.pausedUntil}.` : '';
+    return `${job.estimate?.message || 'This migration is running in chunks so it stays inside the Spotify budget.'}${when}`;
+  }
   if (job.pauseReason === 'rate') {
     return `Spotify asked for a short pause. Matching will continue automatically. ${summary.resolved} songs are already matched.`;
   }
@@ -906,28 +935,41 @@ function unwrittenUris(playlist) {
   return uris;
 }
 
-async function flushWrites(job, hooks) {
+async function flushWrites(job, hooks, options = {}) {
+  const force = Boolean(options.force);
   if (!job.write) return 'skipped';
   for (const playlist of job.playlists) {
-    const uris = unwrittenUris(playlist);
-    if (!uris.length) continue;
-    if (hooks.quotaPause?.()) return 'paused';
-    try {
-      const result = await hooks.writePlaylist({
-        name: playlist.title,
-        uris,
-        playlistId: playlist.spotifyPlaylistId || null,
-      });
-      if (result?.paused) return 'paused';
-      playlist.spotifyPlaylistId = result?.id || playlist.spotifyPlaylistId || null;
-      playlist.url = result?.url || playlist.url || null;
-      playlist.writtenUris = [...(playlist.writtenUris || []), ...uris];
-    } catch (error) {
-      if (error?.kind === 'quota' || error?.reason === 'QUOTA_EXCEEDED') return 'paused';
-      throw error;
+    const complete = playlist.tracks.every((track) => track.state === 'resolved');
+    for (;;) {
+      const uris = unwrittenUris(playlist);
+      if (!uris.length) break;
+      if (uris.length < WRITE_BATCH && !force && !complete) break;
+      const batch = uris.slice(0, WRITE_BATCH);
+      if (hooks.quotaPause?.()) return 'paused';
+      try {
+        const result = await hooks.writePlaylist({
+          name: playlist.title,
+          uris: batch,
+          playlistId: playlist.spotifyPlaylistId || null,
+        });
+        if (result?.paused) return 'paused';
+        playlist.spotifyPlaylistId = result?.id || playlist.spotifyPlaylistId || null;
+        playlist.url = result?.url || playlist.url || null;
+        playlist.writtenUris = [...(playlist.writtenUris || []), ...batch];
+      } catch (error) {
+        if (error?.kind === 'quota' || error?.reason === 'QUOTA_EXCEEDED') return 'paused';
+        throw error;
+      }
+      if (batch.length < WRITE_BATCH) break;
     }
   }
   return 'done';
+}
+
+function budgetPause(job, hooks, now) {
+  job.callsUsedAtPause = hooks.callsUsed ? hooks.callsUsed() : null;
+  const resetAt = hooks.budgetResetsAt ? hooks.budgetResetsAt() : null;
+  return pauseJob(job, { reason: 'budget', pausedUntilMs: resetAt || null, now });
 }
 
 function applyResolved(job, key, results, extra = {}) {
@@ -969,6 +1011,7 @@ async function runMigration(job, hooks) {
   let searches = 0;
   for (const track of pending) {
     if (hooks.quotaPause?.()) {
+      await flushWrites(job, hooks, { force: true });
       pauseJob(job, { reason: 'quota', pausedUntilMs: hooks.quotaPause().pausedUntilMs, now: now() });
       if (hooks.onUpdate) await hooks.onUpdate(job);
       return job;
@@ -983,12 +1026,11 @@ async function runMigration(job, hooks) {
     const remaining = hooks.remainingBudget ? hooks.remainingBudget() : Infinity;
     const cap = job.estimate?.chunked ? job.estimate.searchBudget : Infinity;
     if (searches >= cap || remaining < 1) {
-      const wrote = await flushWrites(job, hooks);
+      const wrote = await flushWrites(job, hooks, { force: true });
       if (wrote === 'paused') {
         pauseJob(job, { reason: 'quota', pausedUntilMs: hooks.quotaPause?.()?.pausedUntilMs || null, now: now() });
       } else {
-        job.callsUsedAtPause = hooks.callsUsed ? hooks.callsUsed() : null;
-        pauseJob(job, { reason: 'budget', pausedUntilMs: hooks.quotaPause?.()?.pausedUntilMs || null, now: now() });
+        budgetPause(job, hooks, now());
       }
       if (hooks.onUpdate) await hooks.onUpdate(job);
       return job;
@@ -1011,6 +1053,7 @@ async function runMigration(job, hooks) {
       if (hooks.onUpdate) await hooks.onUpdate(job);
     } catch (error) {
       if (error?.kind === 'quota' || error?.reason === 'QUOTA_EXCEEDED') {
+        await flushWrites(job, hooks, { force: true });
         pauseJob(job, {
           reason: 'quota',
           pausedUntilMs: error.pausedUntil || hooks.quotaPause?.()?.pausedUntilMs || null,
@@ -1020,6 +1063,7 @@ async function runMigration(job, hooks) {
         return job;
       }
       if (error?.kind === 'rate') {
+        await flushWrites(job, hooks, { force: true });
         pauseJob(job, {
           reason: 'rate',
           pausedUntilMs: error.pausedUntil || now() + (error.retryAfter || 1) * 1000,
@@ -1032,7 +1076,7 @@ async function runMigration(job, hooks) {
     }
   }
 
-  const wrote = await flushWrites(job, hooks);
+  const wrote = await flushWrites(job, hooks, { force: true });
   if (wrote === 'paused') {
     pauseJob(job, { reason: 'quota', pausedUntilMs: hooks.quotaPause?.()?.pausedUntilMs || null, now: now() });
     if (hooks.onUpdate) await hooks.onUpdate(job);
@@ -1040,8 +1084,7 @@ async function runMigration(job, hooks) {
   }
   const summary = summarizeJob(job);
   if (summary.pending > 0) {
-    job.callsUsedAtPause = hooks.callsUsed ? hooks.callsUsed() : job.callsUsedAtPause ?? null;
-    pauseJob(job, { reason: 'budget', pausedUntilMs: null, now: now() });
+    budgetPause(job, hooks, now());
   } else {
     job.status = 'completed';
     job.pauseReason = null;
@@ -1057,6 +1100,24 @@ function newMigrationId() {
   return `mig_${crypto.randomBytes(9).toString('base64url')}`;
 }
 
+function migrationVisible(job, { sessionId, spotifyUserId } = {}) {
+  if (!job) return false;
+  if (sessionId && job.sessionId === sessionId) return true;
+  return Boolean(spotifyUserId && job.spotifyUserId && job.spotifyUserId === spotifyUserId);
+}
+
+function reattachMigrationJobs(jobs, { sessionId, spotifyUserId } = {}) {
+  if (!sessionId || !spotifyUserId) return [];
+  const moved = [];
+  for (const job of jobs || []) {
+    if (job.spotifyUserId === spotifyUserId && job.sessionId !== sessionId) {
+      job.sessionId = sessionId;
+      moved.push(job.id);
+    }
+  }
+  return moved;
+}
+
 module.exports = {
   WINDOW_MS,
   DEFAULT_RATE_PER_WINDOW,
@@ -1064,7 +1125,9 @@ module.exports = {
   LONG_QUOTA_RETRY_SECONDS,
   NEGATIVE_CACHE_TTL_MS,
   WRITE_BATCH,
+  DEFAULT_BUDGET_WINDOW_MS,
   SpotifyQuotaError,
+  optionalMarket,
   classifySpotify429,
   buildSpotifySearchQuery,
   trackIdentity,
@@ -1084,4 +1147,6 @@ module.exports = {
   runMigration,
   newMigrationId,
   mapSpotifyTrack,
+  migrationVisible,
+  reattachMigrationJobs,
 };

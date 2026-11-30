@@ -45,6 +45,7 @@ create table if not exists public.spotify_quota_states (
   updated_at timestamptz not null default now()
 );
 
+-- Safe to re-run on a database created before these columns existed.
 alter table public.spotify_quota_states add column if not exists calls_used integer not null default 0;
 alter table public.spotify_quota_states add column if not exists learned_budget integer;
 

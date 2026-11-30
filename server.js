@@ -17,8 +17,11 @@ const {
   decorateTrack,
   estimateMigrationCost,
   newMigrationId,
+  optionalMarket,
   planBudgetChunk,
   publicMigrationView,
+  reattachMigrationJobs,
+  migrationVisible,
   runMigration,
   trackIdentity,
 } = require('./spotify-quota');
@@ -92,6 +95,7 @@ function readJsonFile(file, fallback) {
 const spotifyGate = createSpotifyGate({
   maxPerWindow: positiveInt(process.env.SPOTIFY_RATE_PER_WINDOW, DEFAULT_RATE_PER_WINDOW, 500),
   budget: positiveInt(process.env.SPOTIFY_QUOTA_BUDGET, DEFAULT_QUOTA_BUDGET, 100000),
+  budgetWindowMs: positiveInt(process.env.SPOTIFY_BUDGET_WINDOW_HOURS, 24, 24 * 30) * 60 * 60 * 1000,
   onChange: () => scheduleQuotaFlush(),
 });
 spotifyGate.importPersisted(readJsonFile(QUOTA_STATE_PATH, { clients: {} }));
@@ -374,13 +378,21 @@ async function buildExistingSpotifyTargetIndex(session, playlistTitle) {
     return null;
   }
 }
+function spotifyMarket(session) {
+  return optionalMarket(session?.accounts?.spotifyMarket || process.env.SPOTIFY_MARKET);
+}
 function catalogResolverFor(session) {
   const clientId = spotifyClientKey(session);
+  const market = spotifyMarket(session);
   return createCatalogResolver({
     cache: matchCache,
     freeCatalog,
     clientId,
-    spotifyRequest: ({ query }) => spotifyApi(session, `/search?q=${encodeURIComponent(query)}&type=track&limit=5`, { priority: 'low' }),
+    market,
+    spotifyRequest: ({ query, market: asked }) => {
+      const marketQuery = optionalMarket(asked) ? `&market=${optionalMarket(asked)}` : '';
+      return spotifyApi(session, `/search?q=${encodeURIComponent(query)}&type=track&limit=5${marketQuery}`, { priority: 'low' });
+    },
   });
 }
 async function appleSearch(session,source) {
@@ -466,7 +478,9 @@ function parseManualTrackList(text) {
 async function mapWithConcurrency(items,limit,worker){const results=new Array(items.length);let next=0,firstError=null;const run=async()=>{while(!firstError){const index=next++;if(index>=items.length)return;try{results[index]=await worker(items[index],index);}catch(error){firstError=firstError||error;return;}}};await Promise.all(Array.from({length:Math.min(limit,items.length)},run));if(firstError)throw firstError;return results;}
 
 function sessionJobs(session) {
-  return [...migrationJobs.values()].filter((job) => job.sessionId === session.id);
+  const spotifyUserId = session?.accounts?.spotifyUserId || '';
+  reattachMigrationJobs([...migrationJobs.values()], { sessionId: session.id, spotifyUserId });
+  return [...migrationJobs.values()].filter((job) => migrationVisible(job, { sessionId: session.id, spotifyUserId }));
 }
 function findPlaylistJob(session, destination, source, playlistId) {
   return sessionJobs(session).find((job) => job.destination === destination && job.source === source && job.playlists?.some((playlist) => playlist.playlistId === playlistId)) || null;
@@ -502,6 +516,7 @@ function createMigrationJob({ session, destination, source, playlists, write, sm
   const job = {
     id: newMigrationId(),
     sessionId: session.id,
+    spotifyUserId: session.accounts?.spotifyUserId || null,
     status: 'running',
     pauseReason: null,
     pausedUntil: null,
@@ -553,7 +568,7 @@ async function estimateJob(session, job) {
       if (seen.has(identity.key)) continue;
       seen.add(identity.key);
       if (identity.uri) continue;
-      const cached = await matchCache.getSpotify(identity, null);
+      const cached = await matchCache.getSpotify(identity, null, spotifyMarket(session));
       if (cached.hit) continue;
       searchCalls += 1;
     }
@@ -645,11 +660,6 @@ async function writeJobPlaylist(session, { name, uris, playlistId }) {
     if (!created.id) throw new Error('Spotify did not return the new playlist ID.');
     id = created.id;
     url = created.external_urls?.spotify || null;
-    await spotifyApi(session, `/playlists/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      priority: 'high',
-      body: JSON.stringify({ public: false }),
-    });
   }
   for (let i = 0; i < uris.length; i += 100) {
     const batch = uris.slice(i, i + 100);
@@ -677,6 +687,7 @@ function scheduleJobResume(job) {
 async function runSpotifyJob(session, job) {
   if (job.lock) return job;
   job.lock = true;
+  if (session.accounts?.spotifyUserId) job.spotifyUserId = session.accounts.spotifyUserId;
   const clientId = spotifyClientKey(session);
   const resolver = catalogResolverFor(session);
   try {
@@ -698,6 +709,10 @@ async function runSpotifyJob(session, job) {
       search: (track) => resolver.resolve(track),
       remainingBudget: () => spotifyGate.remainingBudget(clientId),
       callsUsed: () => spotifyGate.snapshot(clientId).callsUsed,
+      budgetResetsAt: () => {
+        const snap = spotifyGate.snapshot(clientId);
+        return (snap.budgetWindowStartedAt || Date.now()) + spotifyGate.budgetWindowMs;
+      },
       quotaPause: () => spotifyGate.quotaPause(clientId),
       writePlaylist: (payload) => writeJobPlaylist(session, payload),
       onUpdate: async () => saveJobCheckpoint(session, job),
@@ -798,7 +813,7 @@ const server=http.createServer(async(req,res)=>{
       if(provider==='spotify'){params.client_id=spClient;params.code_verifier=pending.verifier;}else{params.client_id=process.env.GOOGLE_CLIENT_ID;params.client_secret=process.env.GOOGLE_CLIENT_SECRET;}
       const token=await jsonFetch(provider==='spotify'?'https://accounts.spotify.com/api/token':'https://oauth2.googleapis.com/token',{method:'POST',spotifyClientId:spClient,headers:{'Content-Type':'application/x-www-form-urlencoded',...(authHeader?{Authorization:authHeader}:{})},body:new URLSearchParams(params)});
       session.tokens[provider==='spotify'?'spotify':'google']={accessToken:token.access_token,refreshToken:token.refresh_token||session.tokens[provider==='spotify'?'spotify':'google']?.refreshToken,expiresAt:Date.now()+token.expires_in*1000};session.oauth[provider]=null;
-      if(provider==='spotify'){let spName='Connected Spotify account',spId=null;try{const me=await spotifyApi(session,'/me');spName=me.display_name||spName;spId=me.id||null;}catch{}session.accounts={...session.accounts,spotify:spName,spotifyUserId:spId};kickSessionJobs(session);}else{const me=await googleApi(session,'channels',{part:'snippet',mine:true});session.accounts={...session.accounts,youtube:me.items?.[0]?.snippet?.title||'Connected YouTube channel'};}
+      if(provider==='spotify'){let spName='Connected Spotify account',spId=null,spMarket='';try{const me=await spotifyApi(session,'/me');spName=me.display_name||spName;spId=me.id||null;spMarket=optionalMarket(me.country);}catch{}session.accounts={...session.accounts,spotify:spName,spotifyUserId:spId};if(spMarket)session.accounts.spotifyMarket=spMarket;kickSessionJobs(session);}else{const me=await googleApi(session,'channels',{part:'snippet',mine:true});session.accounts={...session.accounts,youtube:me.items?.[0]?.snippet?.title||'Connected YouTube channel'};}
       return redirect(res,`/?connected=${provider}`);
     }
     if(url.pathname==='/auth/logout'&&req.method==='POST'){
@@ -834,7 +849,8 @@ const server=http.createServer(async(req,res)=>{
     const migrationDetail=url.pathname.match(/^\/api\/migrations\/([A-Za-z0-9_-]{8,80})$/);
     if(migrationDetail&&req.method==='GET'){
       const job=migrationJobs.get(migrationDetail[1]);
-      if(!job||job.sessionId!==session.id)return send(res,404,{error:'Migration not found.'});
+      if(!migrationVisible(job,{sessionId:session.id,spotifyUserId:session.accounts?.spotifyUserId||''}))return send(res,404,{error:'Migration not found.'});
+      if(job.sessionId!==session.id&&session.accounts?.spotifyUserId)job.sessionId=session.id;
       return send(res,200,publicMigrationView(job,{includeTracks:true}));
     }
     if(url.pathname==='/api/migrations'&&req.method==='POST'){
@@ -842,7 +858,7 @@ const server=http.createServer(async(req,res)=>{
       const destination=input.destination==='apple'?'apple':'spotify';
       const sourceProvider=['spotify','file','qq','netease'].includes(input.source)?input.source:'youtube';
       const requested=Array.isArray(input.playlists)?input.playlists:[];
-      if(!requested.length||requested.length>40)return send(res,400,{error:'Include between 1 and 40 playlists.'});
+      if(!requested.length||requested.length>100)return send(res,400,{error:'Include between 1 and 100 playlists.'});
       if(destination!=='spotify')return send(res,400,{error:'Migrations currently build Spotify playlists.'});
       const playlists=[];
       for(const item of requested){
@@ -974,7 +990,6 @@ const server=http.createServer(async(req,res)=>{
         }else{
           const created=await spotifyApi(session,'/me/playlists',{method:'POST',body:JSON.stringify({name,description:'Transferred with migrate. Track matches were reviewed in migrate.',public:false})});
           if(!created.id)throw new Error('Spotify did not return the new playlist ID.');
-          await spotifyApi(session,`/playlists/${encodeURIComponent(created.id)}`,{method:'PUT',body:JSON.stringify({public:false})});
           playlistId=created.id;playlistName=created.name||name;playlistUrl=created.external_urls?.spotify||null;
         }
         let addedCount=0;

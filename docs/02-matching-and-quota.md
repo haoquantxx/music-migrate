@@ -42,7 +42,13 @@ Spotify describes a rolling 30-second rate limit and, separately, a Development 
 - **Short 429** (no `QUOTA_EXCEEDED`, `Retry-After` of a few minutes or less): wait for `Retry-After` plus a little jitter, then send that same request again. The migration stays running.
 - **Long quota** (`reason: QUOTA_EXCEEDED`, or `Retry-After` over 3 minutes): stop every Spotify call for that client, keep the first deadline (a later 429 must not push it further out), save the checkpoint, and mark the migration `paused`.
 
-Before a migration starts, the server counts the searches and playlist writes it still needs. The planning budget defaults to **250 calls** per quota window (`SPOTIFY_QUOTA_BUDGET`). If the library needs more than what remains, it runs a chunk, says so on the job, and leaves the rest saved. After Spotify actually returns a long 429, the next window's budget is tightened to about 80% of the calls that were in flight when the wall was hit.
+Before a migration starts, the server counts the searches and playlist writes it still needs. The planning budget defaults to **250 calls** (`SPOTIFY_QUOTA_BUDGET`). If the library needs more than what remains, it runs a chunk and says so. That budget refills on its own after `SPOTIFY_BUDGET_WINDOW_HOURS` (default 24). The window start is saved in `spotify-quota-state.json`, so a job paused only because the budget was used does not sit forever waiting for a `QUOTA_EXCEEDED` that never arrives. After Spotify does return a long 429, the next window's budget is tightened to about 80% of the calls made when the wall was hit.
+
+Matched songs are not written one at a time. A playlist write goes out as a full 100-track batch, when that playlist is fully resolved, or when the job pauses or finishes. New playlists are created with `public: false` directly. There is no follow-up request just to make them private.
+
+A job remembers the Spotify user id. After the 12-hour session cookie expires, signing in again as the same Spotify user reattaches the paused job instead of returning 404.
+
+Search can include a catalog market. Spotify only tells us the account country when the token has `user-read-private`, which this app does not require, so market is optional: set `SPOTIFY_MARKET` (for example `US`) or it is read from `/me` when `country` is present. Without a market, the search and the cache key stay unchanged.
 
 Paused jobs continue on their own when that deadline passes. A restart reloads `migration-jobs.json` and the quota file (and Supabase, when it is configured). Spotify tokens stay in memory, so after a restart the job waits until Spotify is connected again and then continues. Songs already resolved are not searched again. Playlist writes, when the job was started with `write: true`, go out before more searches and use whatever is already matched.
 

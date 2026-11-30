@@ -10,6 +10,7 @@ const {
   createSpotifyGate,
   dedupeTracks,
   runMigration,
+  trackIdentity,
 } = require('./spotify-quota');
 
 function mockResponse(status, body, headers = {}) {
@@ -350,6 +351,123 @@ test('a migration pauses on a long 429, resumes without re-searching, and writes
   assert.equal(job.resolved, 3);
   assert.ok(log.some((entry) => entry.type === 'write' && entry.uris.includes('spotify:track:other')));
   assert.equal(gate.getPublicStatus('owner').paused, false);
+});
+
+test('playlist writes go out in 100-track chunks, or when a playlist is finished or the job pauses', async () => {
+  const tracks = Array.from({ length: 101 }, (_, index) => ({
+    videoId: `t${index}`,
+    title: `Song ${index}`,
+    artist: 'Artist',
+    state: 'pending',
+  }));
+  const writes = [];
+  const job = {
+    id: 'mig_batch',
+    status: 'running',
+    pauseReason: null,
+    destination: 'spotify',
+    source: 'file',
+    write: true,
+    playlists: [{ playlistId: 'p', title: 'Library', tracks, writtenUris: [] }],
+    estimate: { chunked: false, searchBudget: 101, message: 'batch' },
+  };
+  await runMigration(job, {
+    plan: async (track) => ({ action: 'search', identity: trackIdentity(track) }),
+    search: async (track) => ({
+      results: [{
+        id: track.videoId,
+        uri: `spotify:track:${track.videoId}`,
+        title: track.title,
+        artist: track.artist,
+      }],
+      spotifyCalls: 1,
+      fromCache: false,
+      identity: trackIdentity(track),
+    }),
+    remainingBudget: () => 1000,
+    quotaPause: () => null,
+    writePlaylist: async ({ uris }) => {
+      writes.push(uris.length);
+      return { id: 'pl_library', url: null };
+    },
+  });
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(writes, [100, 1]);
+});
+
+test('the planning budget refills after its saved window without a Spotify quota error', async () => {
+  let clock = 1_000;
+  const windowMs = 24 * 60 * 60 * 1000;
+  const gate = createSpotifyGate({
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    budget: 2,
+    budgetWindowMs: windowMs,
+    maxPerWindow: 10,
+    fetchImpl: async () => mockResponse(200, { ok: true }),
+  });
+  await gate.request({ clientId: 'app', url: 'https://api.spotify.com/v1/me', priority: 'low' });
+  await gate.request({ clientId: 'app', url: 'https://api.spotify.com/v1/me', priority: 'low' });
+  assert.equal(gate.remainingBudget('app'), 0);
+  const saved = gate.exportPersisted();
+  const stored = Object.values(saved.clients)[0];
+  assert.equal(stored.callsUsed, 2);
+  assert.equal(stored.budgetWindowStartedAt, 1_000);
+  const restored = createSpotifyGate({
+    now: () => clock,
+    budget: 2,
+    budgetWindowMs: windowMs,
+    fetchImpl: async () => mockResponse(200, { ok: true }),
+  });
+  restored.importPersisted(saved);
+  assert.equal(restored.remainingBudget('app'), 0);
+  clock += windowMs;
+  assert.equal(restored.remainingBudget('app'), 2);
+  assert.equal(Object.values(restored.exportPersisted().clients)[0].budgetWindowStartedAt, clock);
+  assert.equal(gate.getPublicStatus('app').paused, false);
+});
+
+test('a paused migration follows the Spotify user onto a new session and stays hidden from anyone else', () => {
+  const { migrationVisible, reattachMigrationJobs } = require('./spotify-quota');
+  const job = { id: 'mig_owner', sessionId: 'session-old', spotifyUserId: 'spotify-user-1', status: 'paused' };
+  assert.equal(migrationVisible(job, { sessionId: 'session-new', spotifyUserId: 'spotify-user-1' }), true);
+  assert.equal(migrationVisible(job, { sessionId: 'session-new', spotifyUserId: 'someone-else' }), false);
+  assert.equal(migrationVisible(job, { sessionId: 'session-new', spotifyUserId: '' }), false);
+  const moved = reattachMigrationJobs([job], { sessionId: 'session-new', spotifyUserId: 'spotify-user-1' });
+  assert.deepEqual(moved, ['mig_owner']);
+  assert.equal(job.sessionId, 'session-new');
+});
+
+test('market is added to the search and the cache key only when one is known', async () => {
+  const calls = [];
+  const cache = createMatchCache({ memory: new Map() });
+  const spotifyRequest = async ({ query, market }) => {
+    calls.push({ query, market });
+    return {
+      tracks: {
+        items: [{
+          id: 'abc',
+          uri: 'spotify:track:abc',
+          name: 'Video Games',
+          artists: [{ name: 'Lana Del Rey' }],
+          duration_ms: 282000,
+        }],
+      },
+    };
+  };
+  const track = { title: 'Video Games', artist: 'Lana Del Rey' };
+  const plain = createCatalogResolver({ cache, clientId: 'app', spotifyRequest });
+  await plain.resolve(track);
+  await plain.resolve(track);
+  const unitedStates = createCatalogResolver({ cache, clientId: 'app', market: 'us', spotifyRequest });
+  await unitedStates.resolve(track);
+  await unitedStates.resolve(track);
+  const japan = createCatalogResolver({ cache, clientId: 'app', market: 'jp', spotifyRequest });
+  await japan.resolve(track);
+  assert.deepEqual(calls.map((call) => call.market), ['', 'US', 'JP']);
+  assert.equal(calls.length, 3);
 });
 
 test('GET /api/status and GET /api/migrations stay free of secrets', async () => {
