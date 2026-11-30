@@ -2,6 +2,8 @@
 
 When changing playlist suggestion, sorting, or classification behavior, read [`PLAYLIST_SORTING_PRINCIPLES.md`](PLAYLIST_SORTING_PRINCIPLES.md) first. If `.local-playlist-preferences.md` exists, treat it as this listener's private profile. Never apply one listener's preferences as universal music rules.
 
+Country playlists follow the **artist's country**, not the sung language. An English-sung song by a German artist belongs in the Germany playlist and must not be flagged as a mismatch or moved out. Keep `artist_country` and `sung_language` as separate fields (with `genre` and `emotion`) on every track, including CSV import and export. Detect sung language accurately for that column: German lyrics stay German, and a Spanish song such as Vivir Mi Vida stays Spanish. Do not use sung language to decide country-playlist membership.
+
 ## GitHub Progress & Changelog Workflow
 
 After every verified bugfix or new feature in this repository:

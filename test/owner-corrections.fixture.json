@@ -301,37 +301,43 @@
       "priority": 3,
       "scope": "universal",
       "kind": "genre",
-      "why": "Spanish-language songs were grouped together. A title with no cue phrase is still Spanish, not English.",
+      "why": "Sung language is its own column. Vivir Mi Vida is Spanish even when the title has no cue phrase. That column does not decide country-playlist membership.",
       "track": { "videoId": "vivir", "title": "Vivir Mi Vida", "artist": "Marc Anthony" },
-      "expectedLanguage": "Spanish"
+      "expectedSungLanguage": "Spanish"
     },
     {
-      "id": "english-sung-song-is-flagged-in-a-german-playlist",
+      "id": "english-sung-german-artist-stays-in-germany",
       "priority": 3,
       "scope": "universal",
-      "kind": "audit-language",
-      "why": "English lyrics in the German playlist were a bug. Cheri Cheri Lady is English even though the act is German.",
+      "kind": "country-playlist",
+      "why": "Country playlists follow the artist's country. Cheri Cheri Lady is sung in English by a German act, so Germany is the right playlist. Record sung_language=English and do not flag or move the song.",
       "playlistTitle": "Germany",
-      "tracks": [
-        { "videoId": "cheri", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
-        { "videoId": "du", "title": "Du Hast", "artist": "Rammstein" }
-      ],
-      "mustFlag": ["cheri"]
+      "track": { "videoId": "cheri", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
+      "artistCountry": "Germany",
+      "sungLanguage": "English",
+      "mustNotFlag": ["cheri"]
     },
     {
-      "id": "german-lyrics-are-not-flagged-as-english",
+      "id": "german-lyrics-stay-german",
       "priority": 3,
       "scope": "universal",
-      "kind": "audit-language",
-      "why": "The same German playlist check now flags real German titles because they lack a magic substring.",
+      "kind": "country-playlist",
+      "why": "Sung language must still be accurate. These German lyrics stay German, and they are not mismatches in a Germany playlist.",
       "playlistTitle": "Germany",
       "tracks": [
-        { "videoId": "g1", "title": "Verschwendete Zeit", "artist": "01099" },
-        { "videoId": "g2", "title": "Als ich ein Kind war", "artist": "AnnenMayKantereit" },
-        { "videoId": "g3", "title": "Hurra die Welt geht unter", "artist": "K.I.Z" },
-        { "videoId": "du", "title": "Du Hast", "artist": "Rammstein" }
+        { "videoId": "g1", "title": "Verschwendete Zeit", "artist": "01099", "artistCountry": "Germany", "sungLanguage": "German" },
+        { "videoId": "g2", "title": "Als ich ein Kind war", "artist": "AnnenMayKantereit", "artistCountry": "Germany", "sungLanguage": "German" },
+        { "videoId": "g3", "title": "Hurra die Welt geht unter", "artist": "K.I.Z", "artistCountry": "Germany", "sungLanguage": "German" },
+        { "videoId": "du", "title": "Du Hast", "artist": "Rammstein", "artistCountry": "Germany", "sungLanguage": "German" }
       ],
       "mustNotFlag": ["g1", "g2", "g3", "du"]
+    },
+    {
+      "id": "export-columns-split-country-and-sung-language",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "csv-schema",
+      "why": "Every track export has distinct artist_country and sung_language columns, plus genre and emotion. Country membership uses artist_country only."
     },
     {
       "id": "one-genre-one-emotion-one-language",

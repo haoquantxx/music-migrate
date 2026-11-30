@@ -501,13 +501,6 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.ok(plan.playlists.some((p) => p.name === 'Bossa Nova & MPB'));
   assert.ok(plan.reviewNotes.some((n) => n.videoId === 'ns1'));
 
-  const deAudit = auditPlaylist([
-    { videoId: 'g1', title: 'Du Hast', artist: 'Rammstein', language: 'German', genre: 'Industrial Metal' },
-    { videoId: 'g2', title: 'Friesenjung', artist: 'Ski Aggu', language: 'German', genre: 'Deutschrap' },
-    { videoId: 'e1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', language: 'English', genre: 'Eurodisco' },
-  ], 'Germany');
-  assert.equal(deAudit.summary.languageMismatchesCount, 1);
-  assert.equal(deAudit.languageMismatches[0].videoId, 'e1');
 });
 
 test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sort/apply work end-to-end without LLM keys', async () => {

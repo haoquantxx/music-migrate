@@ -15,12 +15,30 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fixture = require('./test/owner-corrections.fixture.json');
+const { tracksToCsv, parseImportedFiles } = require('./catalog-utils');
 const {
   classifyTrack,
   buildSmartPlaylistPlan,
   auditPlaylist,
   normalizeGenre,
 } = require('./smart-sorter');
+
+function readField(record, names) {
+  if (!record) return undefined;
+  for (const name of names) {
+    const value = record[name];
+    if (value !== undefined && value !== null && String(value).trim() !== '') return String(value);
+  }
+  return undefined;
+}
+
+function sungLanguageOf(info) {
+  return readField(info, ['sungLanguage', 'sung_language']);
+}
+
+function artistCountryOf(info) {
+  return readField(info, ['artistCountry', 'artist_country']);
+}
 
 function shares(plan, leftId, rightId, ignorePop) {
   const playlists = plan.playlists.filter((playlist) => !(ignorePop && /pop/i.test(playlist.name)));
@@ -48,8 +66,11 @@ function check(entry) {
     if ((entry.forbiddenGenres || []).includes(info.genre)) {
       reasons.push(`forbidden genre ${info.genre}`);
     }
-    if (entry.expectedLanguage && info.language !== entry.expectedLanguage) {
-      reasons.push(`language ${info.language} !== ${entry.expectedLanguage}`);
+    if (entry.expectedSungLanguage && sungLanguageOf(info) !== entry.expectedSungLanguage) {
+      reasons.push(`sung_language ${sungLanguageOf(info) || '(missing)'} !== ${entry.expectedSungLanguage}`);
+    }
+    if (entry.artistCountry && artistCountryOf(info) !== entry.artistCountry) {
+      reasons.push(`artist_country ${artistCountryOf(info) || '(missing)'} !== ${entry.artistCountry}`);
     }
     if (!info.genre || !info.emotion || !info.language) {
       reasons.push('missing one of genre, emotion, language');
@@ -71,8 +92,9 @@ function check(entry) {
     for (const videoId of entry.mustNotBeInPop || []) {
       if (inPop(plan, videoId)) reasons.push(`${videoId} was placed in a Pop playlist`);
     }
-  } else if (entry.kind === 'audit-language') {
-    const audit = auditPlaylist(entry.tracks, entry.playlistTitle || '');
+  } else if (entry.kind === 'audit-language' || entry.kind === 'country-playlist') {
+    const tracks = entry.tracks || (entry.track ? [entry.track] : []);
+    const audit = auditPlaylist(tracks, entry.playlistTitle || '');
     const flagged = new Set(audit.languageMismatches.map((row) => row.videoId));
     for (const videoId of entry.mustFlag || []) {
       if (!flagged.has(videoId)) reasons.push(`${videoId} was not flagged`);
@@ -82,6 +104,39 @@ function check(entry) {
         const row = audit.languageMismatches.find((item) => item.videoId === videoId);
         reasons.push(`${videoId} flagged as ${row.actualLanguage}`);
       }
+    }
+    const classified = entry.track ? [entry.track] : tracks;
+    for (const track of classified) {
+      const info = classifyTrack(track);
+      const expectedSung = track.sungLanguage || entry.sungLanguage;
+      const expectedCountry = track.artistCountry || entry.artistCountry;
+      if (expectedSung && sungLanguageOf(info) !== expectedSung) {
+        reasons.push(`${track.videoId} sung_language ${sungLanguageOf(info) || '(missing)'} !== ${expectedSung}`);
+      }
+      if (expectedCountry && artistCountryOf(info) !== expectedCountry) {
+        reasons.push(`${track.videoId} artist_country ${artistCountryOf(info) || '(missing)'} !== ${expectedCountry}`);
+      }
+    }
+  } else if (entry.kind === 'csv-schema') {
+    const csv = tracksToCsv('Germany', [{
+      title: 'Cheri Cheri Lady',
+      artist: 'Modern Talking',
+      artist_country: 'Germany',
+      sung_language: 'English',
+      genre: 'Eurodisco',
+      emotion: 'Nostalgic',
+    }]);
+    const header = csv.split(/\r?\n/, 1)[0].toLowerCase();
+    for (const column of ['artist_country', 'sung_language', 'genre', 'emotion']) {
+      if (!header.includes(`"${column}"`) && !header.includes(column)) reasons.push(`export missing ${column}`);
+    }
+    const roundTrip = parseImportedFiles([{
+      name: 'germany.csv',
+      content: csv,
+    }]);
+    const row = roundTrip[0]?.tracks?.[0];
+    if (!row || artistCountryOf(row) !== 'Germany' || sungLanguageOf(row) !== 'English') {
+      reasons.push(`re-import kept artist_country=${artistCountryOf(row) || '(missing)'} sung_language=${sungLanguageOf(row) || '(missing)'}`);
     }
   } else if (entry.kind === 'single-fields') {
     for (const track of entry.tracks) {
