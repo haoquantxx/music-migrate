@@ -786,7 +786,16 @@ const server=http.createServer(async(req,res)=>{
     }
     if(url.pathname==='/favicon.ico'&&req.method==='GET'){res.writeHead(204);return res.end();}
     if(req.method==='GET'){
-      const file=url.pathname==='/'?'/index.html':url.pathname;const allowed=new Set(['/index.html','/styles.css','/app.js','/privacy.html','/terms.html']);if(!allowed.has(file))return send(res,404,{error:'Not found'});let body;try{body=fs.readFileSync(path.join(PUBLIC,file.slice(1)));}catch{return send(res,404,{error:'Not found'});}res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});return res.end(body);
+      // `/` is the public landing page. The workspace is `/app`.
+      // OAuth still redirects to `/?connected=` and `/?auth=`; landing.js sends those on to `/app`.
+      // Backend follow-up: point those two redirects at `/app` once sign-in lives there.
+      const routes={'/':'/landing.html','/app':'/index.html','/app/':'/index.html'};
+      const file=routes[url.pathname]||url.pathname;
+      const allowed=new Set(['/landing.html','/landing.css','/landing.js','/index.html','/styles.css','/app.js','/privacy.html','/terms.html']);
+      if(!allowed.has(file))return send(res,404,{error:'Not found'});
+      let body;try{body=fs.readFileSync(path.join(PUBLIC,file.slice(1)));}catch{return send(res,404,{error:'Not found'});}
+      res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
+      return res.end(body);
     }
     return send(res,404,{error:'Not found'});
   } catch(error) {console.error(error);const status=error.status||500;return send(res,status,{error:error.message||'Unexpected server error',reason:error.reason||null,retryAfter:error.retryAfter||null,partialTransfer:error.partialTransfer||null});}

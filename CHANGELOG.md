@@ -2,6 +2,12 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Public landing page
+
+- **Why**: Visitors need a page that explains the product before an account exists. The workspace was the first URL.
+- **What**: [landing.html](landing.html), [landing.css](landing.css), and [landing.js](landing.js) are the page at `/`. All marketing sentences sit in the `COPY` object in [landing.js](landing.js). The page has a sample animation (messy list, grouped playlists, then matched / needs-review / unmatched), three steps, the two product promises, a generic comparison table, drawn service tiles, trust notes, and an FAQ. Sign up goes to `/signup` and Try it / Sign in go to `/signin`. [server.js](server.js) now serves that page at `/` and the existing workspace at `/app`. OAuth still redirects to `/?connected=` and `/?auth=`; the landing page forwards those to `/app` until the backend points the redirects at `/app` directly.
+- **Docs**: [README.md](README.md) and [docs/01-architecture.md](docs/01-architecture.md).
+
 ## 2026-11-30 — Transfer-first second pass
 
 - **Why**: The first visual pass still opened on a settings form. People comparing it with Soundiiz, TuneMyMusic, FreeYourMusic, and SongShift could not see a source, a destination, or a match result at a glance.
