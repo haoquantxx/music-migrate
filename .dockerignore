@@ -6,6 +6,10 @@ client_secret*.json
 oauth-client*.json
 *.p8
 spotify-search-cache.json
+data
+ytm_sorter
+scripts
+test
 node_modules
 .git
 .DS_Store

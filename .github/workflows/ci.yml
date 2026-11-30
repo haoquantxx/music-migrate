@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [codex/real-transfer-mvp, main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax check Node and browser modules
+        run: |
+          for f in *.js; do
+            node --check "$f"
+          done
+      - name: Run Node test suite
+        run: npm test

@@ -146,6 +146,8 @@ function artistSimilarity(sourceArtist, targetArtists) {
   return Math.max(0, ...artists.map((artist) => textSimilarity(source, artist)));
 }
 
+const AUTO_MATCH_MIN_SCORE = 82;
+
 function scoreCandidate(source, candidate) {
   const srcIsrc = normalizeIsrc(source.isrc);
   const candIsrc = normalizeIsrc(candidate.isrc);
@@ -190,7 +192,7 @@ function scoreCandidate(source, candidate) {
 
   const matchQuality = exact
     ? 'exact'
-    : points >= 82
+    : points >= AUTO_MATCH_MIN_SCORE
       ? 'confident'
       : points >= 60
         ? 'uncertain'
@@ -351,8 +353,8 @@ function parseImportedFiles(files = []) {
         const playlistIdx = findCol('playlist', 'playlists', 'playlist name');
         const genreIdx = findCol('genre');
         const emotionIdx = findCol('emotion', 'mood');
-        const langIdx = findCol('language', 'vocal language');
-        const countryIdx = findCol('country', 'region');
+        const langIdx = findCol('language', 'vocal language', 'sung language', 'sung_language');
+        const countryIdx = findCol('country', 'artist country', 'artist_country', 'region');
 
         if (titleIdx >= 0) {
           const grouped = new Map();
@@ -467,6 +469,7 @@ module.exports = {
   normalize,
   textSimilarity,
   artistSimilarity,
+  AUTO_MATCH_MIN_SCORE,
   scoreCandidate,
   score,
   parseCsvRows,

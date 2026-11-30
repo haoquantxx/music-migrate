@@ -478,7 +478,10 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.equal(detectScriptLanguage('Қайдасың'), 'Kazakh');
   assert.equal(detectScriptLanguage('Плакала є і'), 'Ukrainian');
   assert.equal(detectScriptLanguage('אהובי לב'), 'Hebrew');
+  assert.equal(detectScriptLanguage('東京の夜'), 'Japanese');
+  assert.equal(detectScriptLanguage('사랑해요 你好'), 'Korean');
   assert.equal(detectScriptLanguage('Le temps de lamour'), 'French');
+  assert.equal(detectScriptLanguage('Clair de Lune'), 'Unknown');
   const hardyInfo = require('./smart-sorter').classifyTrack({
     videoId: 'fCadGsFrj58',
     title: 'le temps de lamour',
@@ -486,8 +489,25 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   });
   assert.equal(hardyInfo.genre, 'Chanson');
   assert.equal(hardyInfo.language, 'French');
-  assert.equal(hardyInfo.country, 'France');
+  assert.equal(hardyInfo.country, 'Unknown');
   assert.equal(hardyInfo.emotion, 'Nostalgic');
+
+  // Unknown artist/genre tracks should stay Unknown instead of dumping into Pop/English/China
+  const milesInfo = require('./smart-sorter').classifyTrack({
+    videoId: 'jazz1',
+    title: 'So What',
+    artist: 'Miles Davis',
+  });
+  assert.equal(milesInfo.genre, 'Unknown');
+  assert.equal(milesInfo.country, 'Unknown');
+  const cnInfo = require('./smart-sorter').classifyTrack({
+    videoId: 'cn1',
+    title: '晴天',
+    artist: '周杰倫',
+    country: 'Chinese',
+  });
+  assert.equal(cnInfo.language, 'Chinese');
+  assert.equal(cnInfo.country, 'Unknown');
 
   // Mixed Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae + Boiler Room + duplicate
   const mixed = [
@@ -512,13 +532,175 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.ok(plan.playlists.some((p) => p.name === 'Bossa Nova & MPB'));
   assert.ok(plan.reviewNotes.some((n) => n.videoId === 'ns1'));
 
-  const deAudit = auditPlaylist([
-    { videoId: 'g1', title: 'Du Hast', artist: 'Rammstein', language: 'German', genre: 'Industrial Metal' },
-    { videoId: 'g2', title: 'Friesenjung', artist: 'Ski Aggu', language: 'German', genre: 'Deutschrap' },
-    { videoId: 'e1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', language: 'English', genre: 'Eurodisco' },
+  // Country playlists follow artist country (even if sung in English), flagging wrong-country tracks only
+  const deCountryAudit = auditPlaylist([
+    { videoId: 'g1', title: 'Du Hast', artist: 'Rammstein', country: 'Germany', language: 'German', genre: 'Industrial Metal' },
+    { videoId: 'e1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', country: 'Germany', language: 'English', genre: 'Eurodisco' },
+    { videoId: 'us1', title: 'Poker Face', artist: 'Lady Gaga', country: 'United States', language: 'English', genre: 'Electropop' },
   ], 'Germany');
-  assert.equal(deAudit.summary.languageMismatchesCount, 1);
-  assert.equal(deAudit.languageMismatches[0].videoId, 'e1');
+  assert.equal(deCountryAudit.summary.languageMismatchesCount, 0);
+  assert.equal(deCountryAudit.summary.countryMismatchesCount, 1);
+  assert.equal(deCountryAudit.countryMismatches[0].videoId, 'us1');
+
+  // Language playlists still verify vocal language
+  const deLangAudit = auditPlaylist([
+    { videoId: 'g1', title: 'Du Hast', artist: 'Rammstein', country: 'Germany', language: 'German', genre: 'Industrial Metal' },
+    { videoId: 'e1', title: 'Cheri Cheri Lady', artist: 'Modern Talking', country: 'Germany', language: 'English', genre: 'Eurodisco' },
+  ], 'German Mix');
+  assert.equal(deLangAudit.summary.languageMismatchesCount, 1);
+  assert.equal(deLangAudit.languageMismatches[0].videoId, 'e1');
+});
+
+test('Dockerfile copies all server/sorter runtime assets, client threshold matches 82, and Apple developer token requires session + consent', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+
+  const dockerfile = fs.readFileSync(path.join(__dirname, 'Dockerfile'), 'utf8');
+  for (const requiredAsset of [
+    'smart-sorter.js',
+    'taxonomy.json',
+    'catalog-utils.js',
+    'supabase-store.js',
+    'ai-provider.js',
+    'auth.js',
+    'request-context.js',
+    'auth.html',
+    'auth.css',
+    'auth-ui.js',
+    'landing.html',
+    'landing.css',
+    'landing.js',
+    'index.html',
+    'styles.css',
+    'app.js',
+    'server.js',
+  ]) {
+    assert.ok(dockerfile.includes(requiredAsset), `Dockerfile must copy ${requiredAsset}`);
+  }
+
+  const { AUTO_MATCH_MIN_SCORE } = require('./catalog-utils');
+  assert.equal(AUTO_MATCH_MIN_SCORE, 82);
+  const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert.ok(appJs.includes('AUTO_MATCH_THRESHOLD=0.82'), 'app.js bulk transfer must enforce 0.82 threshold');
+
+  const { setFetchForTests } = require('./auth');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-apple-test-'));
+  const keyPath = path.join(tmpDir, 'test.p8');
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const prevEnv = {
+    APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+    APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+    APPLE_PRIVATE_KEY_PATH: process.env.APPLE_PRIVATE_KEY_PATH,
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+  };
+  process.env.APPLE_TEAM_ID = 'TEAM123456';
+  process.env.APPLE_KEY_ID = 'KEY1234567';
+  process.env.APPLE_PRIVATE_KEY_PATH = keyPath;
+  process.env.SUPABASE_URL = 'http://127.0.0.1:9';
+  process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
+  setFetchForTests(async (url, options = {}) => {
+    const href = String(url);
+    const json = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
+    if (href.includes('grant_type=password')) {
+      return json(200, {
+        access_token: 'apple-test-jwt',
+        refresh_token: 'apple-refresh',
+        expires_in: 3600,
+        token_type: 'bearer',
+        user: { id: '11111111-1111-4111-8111-111111111111', email: 'listener@example.com' },
+      });
+    }
+    if (href.endsWith('/auth/v1/user') && options.headers?.Authorization === 'Bearer apple-test-jwt') {
+      return json(200, { id: '11111111-1111-4111-8111-111111111111', email: 'listener@example.com' });
+    }
+    return json(404, {});
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+  try {
+    // Guests / unauthenticated callers are blocked at auth layer (401)
+    assert.equal((await fetch(`${base}/api/apple/developer-token`)).status, 401);
+    assert.equal((await fetch(`${base}/api/apple/developer-token`, { method: 'POST' })).status, 401);
+
+    // Establish session + CSRF + user cookies
+    const jar = {};
+    const collectCookies = (resp) => {
+      const setCookies = typeof resp.headers.getSetCookie === 'function' ? resp.headers.getSetCookie() : [];
+      for (const row of setCookies) {
+        const [pair] = row.split(';');
+        const eq = pair.indexOf('=');
+        if (eq > 0) jar[pair.slice(0, eq)] = pair.slice(eq + 1);
+      }
+    };
+    const cookieStr = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+
+    const sessResp = await fetch(`${base}/api/auth/session`);
+    collectCookies(sessResp);
+    const { csrfToken } = await sessResp.json();
+
+    const loginResp = await fetch(`${base}/api/auth/signin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieStr(), 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({ email: 'listener@example.com', password: 'correct-password' }),
+    });
+    assert.equal(loginResp.status, 200);
+    collectCookies(loginResp);
+
+    const statusResp = await fetch(`${base}/api/status`, { headers: { Cookie: cookieStr() } });
+    collectCookies(statusResp);
+    const statusJson = await statusResp.json();
+    assert.ok(statusJson.appleSessionToken);
+
+    // Even when signed in: GET -> 405, missing consent -> 403, cross-origin -> 403, no CSRF -> 403
+    const signedGet = await fetch(`${base}/api/apple/developer-token`, { headers: { Cookie: cookieStr() } });
+    assert.equal(signedGet.status, 405);
+
+    const noCsrf = await fetch(`${base}/api/apple/developer-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieStr() },
+      body: JSON.stringify({ consent: true, token: statusJson.appleSessionToken }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    const noConsent = await fetch(`${base}/api/apple/developer-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieStr(), 'X-CSRF-Token': jar.mm_csrf || csrfToken },
+      body: JSON.stringify({ consent: false, token: statusJson.appleSessionToken }),
+    });
+    assert.equal(noConsent.status, 403);
+
+    const badOrigin = await fetch(`${base}/api/apple/developer-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieStr(), 'X-CSRF-Token': jar.mm_csrf || csrfToken, Origin: 'https://evil.example' },
+      body: JSON.stringify({ consent: true, token: statusJson.appleSessionToken }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    const validResp = await fetch(`${base}/api/apple/developer-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieStr(), 'X-CSRF-Token': jar.mm_csrf || csrfToken, Origin: base },
+      body: JSON.stringify({ consent: true, token: statusJson.appleSessionToken }),
+    });
+    assert.equal(validResp.status, 200);
+    const tokJson = await validResp.json();
+    assert.equal(tokJson.expiresInSeconds, 600);
+    const claims = JSON.parse(Buffer.from(tokJson.developerToken.split('.')[1], 'base64url').toString('utf8'));
+    assert.equal(claims.exp - claims.iat, 600);
+  } finally {
+    setFetchForTests(null);
+    await new Promise((resolve) => server.close(resolve));
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('HTTP endpoints /api/sort/audit, /api/ai/suggest (smart mode), and /api/sort/apply work end-to-end without LLM keys', async () => {

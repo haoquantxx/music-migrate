@@ -52,12 +52,13 @@ When `auditPlaylist()` scans a non-regional vibe playlist containing multiple in
 2. It emits `recommendedSplits` so one click splits a multi-vibe dump into clean playlists instead of keeping clashes hidden.
 3. Isolated singletons (for example, one solitary song with no matching peers) stay flagged in `reviewNotes` rather than forced into the wrong playlist.
 
-### C. Script & Orthography Verification (`detectScriptLanguage`)
+### C. Script Detection, Vocal Language & Artist Country Rules (`detectScriptLanguage`)
 
-For regional or language playlists (explicit title clues like `Germany` / `France` / `Israel`, or `>= 60%` dominant non-English vocals):
-- Distinguishes Cyrillic **Kazakh** (`әөүұқғһң`) vs **Ukrainian** (`єіїґ`) vs **Russian** accurately before checking generic Cyrillic.
-- Distinguishes Arabic vs Persian (`پچژگک`), Hebrew, CJK, Greek, Georgian, and Devanagari scripts.
-- Flags foreign vocal leaks (e.g., an English song inside a `Germany` playlist) cleanly in `languageMismatches` while allowing `Instrumental` tracks where appropriate.
+`classifyTrack()` keeps **artist country** (`Country`) and **vocal language** (`Language`) strictly separate:
+- **Never guesses `Country` from `Language`:** Unknown artist origins stay `Unknown` (and language/region strings such as `"Chinese"`, `"Latin America"`, `"Arab World"`, or `"International"` are rejected by `isBroadCountry()`).
+- **Script priority:** Checks Korean (`Hangul`) and Japanese (`Hiragana`/`Katakana`, even with Kanji) **before** Chinese (`Han`), and checks Kazakh (`әөүұқғһң`) before Ukrainian (`єіїґ`) before Russian Cyrillic.
+- **No false `Pop` / `English` dump:** Untagged tracks whose genre or vocal language cannot be determined stay `Unknown` instead of polluting `Pop & Ballads` or claiming `English`.
+- **Country playlists vs. Language playlists:** A country playlist (`Germany`, `France`, etc.) checks artist `country` (`countryMismatches`), so a German artist singing in English (`Modern Talking`) stays valid in `Germany`. A vocal-language playlist (`German Mix`, `Spanish Songs`, `Hebrew`, etc.) checks sung `language` (`languageMismatches`, allowing `Instrumental`).
 
 ### D. Non-Song & Mix Quarantine (`detectNonSong`)
 

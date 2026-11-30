@@ -44,13 +44,23 @@
     ]
   },
   "broad_country_banlist": [
+    "International",
     "Russia & Eastern Europe",
     "Eastern Europe",
     "Asia",
     "Europe",
     "Middle East",
     "Balkans & Caucasus",
-    "Central Asia"
+    "Central Asia",
+    "Arab World",
+    "Latin America",
+    "Chinese",
+    "Mandarin",
+    "Cantonese",
+    "English",
+    "Spanish",
+    "Arabic",
+    "Latin"
   ],
   "valid_emotions": [
     "Aggressive",

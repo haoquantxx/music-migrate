@@ -36,6 +36,7 @@ const PROTECTED = new Set([
   'POST /auth/apple/connect',
   'POST /auth/logout',
   'GET /api/apple/developer-token',
+  'POST /api/apple/developer-token',
 ]);
 
 let fetchOverride = null;

@@ -88,6 +88,7 @@ const GENRE_RULES = [
   ['Reggaeton', ['reggaeton', 'urbano', 'daddy yankee', 'bad bunny', 'don omar']],
   ['Country', ['country', 'johnny cash', 'marty robbins', 'dolly parton', 'john denver']],
   ['Comedy', ['parody', 'meme', 'comedy', 'tommy cash', 'little big']],
+  ['Pop', ['madonna', 'katy perry', 'dua lipa', 'taylor swift', 'beyoncé', 'beyonce', 'shakira', 'britney spears', 'rihanna', 'bruno mars', 'ed sheeran']],
 ];
 
 const EMOTION_KEYWORDS = [
@@ -112,43 +113,52 @@ const LATIN_LANG_CUES = [
   ['Polish', ['ż', 'ć', 'ł', 'ń', 'ś', 'ź']],
 ];
 
-const REGIONAL_HINT_LANGUAGES = new Map([
-  ['germany', ['German']],
+const COUNTRY_HINT_TARGETS = new Map([
+  ['germany', ['Germany']],
+  ['deutschland', ['Germany']],
+  ['france', ['France', 'Belgium', 'Canada']],
+  ['russia', ['Russia', 'Ukraine', 'Belarus']],
+  ['china', ['China', 'Taiwan', 'Hong Kong']],
+  ['japan', ['Japan']],
+  ['korea', ['South Korea', 'Korea']],
+  ['south korea', ['South Korea', 'Korea']],
+  ['israel', ['Israel']],
+  ['italy', ['Italy']],
+  ['spain', ['Spain', 'Mexico', 'Argentina', 'Colombia', 'Chile', 'Peru', 'Cuba', 'Puerto Rico', 'Dominican Republic']],
+  ['brazil', ['Brazil']],
+  ['poland', ['Poland']],
+  ['turkey', ['Turkey']],
+  ['greece', ['Greece']],
+  ['kazakhstan', ['Kazakhstan']],
+  ['uzbekistan', ['Uzbekistan', 'Azerbaijan', 'Iran', 'Kyrgyzstan']],
+  ['balkans', ['Serbia', 'Albania', 'Romania', 'Bulgaria', 'Bosnia', 'Bosnia & Herzegovina', 'Croatia', 'North Macedonia']],
+  ['india', ['India']],
+  ['pakistan', ['Pakistan']],
+  ['georgia', ['Georgia']],
+]);
+
+const LANGUAGE_HINT_TARGETS = new Map([
   ['german', ['German']],
   ['deutsch', ['German']],
-  ['france', ['French']],
   ['french', ['French']],
-  ['russia', ['Russian', 'Ukrainian']],
   ['russian', ['Russian', 'Ukrainian']],
-  ['china', ['Chinese']],
   ['chinese', ['Chinese']],
   ['mandopop', ['Chinese']],
-  ['japan', ['Japanese']],
+  ['cantopop', ['Chinese']],
   ['japanese', ['Japanese']],
-  ['korea', ['Korean']],
   ['korean', ['Korean']],
   ['k-pop', ['Korean']],
   ['arabic', ['Arabic']],
   ['arab', ['Arabic']],
-  ['turkey', ['Turkish']],
   ['turkish', ['Turkish']],
-  ['israel', ['Hebrew']],
   ['hebrew', ['Hebrew']],
-  ['italy', ['Italian']],
   ['italian', ['Italian']],
-  ['spain', ['Spanish']],
   ['spanish', ['Spanish']],
-  ['poland', ['Polish']],
   ['polish', ['Polish']],
-  ['greece', ['Greek']],
   ['greek', ['Greek']],
-  ['kazakhstan', ['Kazakh']],
   ['kazakh', ['Kazakh']],
-  ['uzbekistan', ['Uzbek', 'Persian', 'Azerbaijani', 'Uyghur', 'Kyrgyz']],
-  ['balkans', ['Serbian', 'Albanian', 'Romanian', 'Bulgarian', 'Bosnian', 'Croatian', 'Macedonian']],
-  ['india', ['Hindi', 'Punjabi', 'Urdu', 'Tamil', 'Telugu', 'Malayalam', 'Kannada']],
-  ['pakistan', ['Urdu', 'Punjabi', 'Hindi']],
-  ['georgia', ['Georgian']],
+  ['persian', ['Persian']],
+  ['uzbek', ['Uzbek', 'Persian', 'Azerbaijani', 'Uyghur', 'Kyrgyz']],
 ]);
 
 const STRIP_SUFFIX_RE =
@@ -232,11 +242,12 @@ function vibeFamilyForGenre(genre) {
 
 function detectScriptLanguage(text) {
   const s = String(text || '');
+  if (!s.trim()) return 'Unknown';
   if (/[\u0600-\u06FF]/.test(s)) return /[پچژگکی]/.test(s) ? 'Persian' : 'Arabic';
   if (/[\u0590-\u05FF]/.test(s)) return 'Hebrew';
-  if (/[\u4E00-\u9FFF]/.test(s)) return 'Chinese';
-  if (/[\u3040-\u30FF]/.test(s)) return 'Japanese';
   if (/[\uAC00-\uD7AF]/.test(s)) return 'Korean';
+  if (/[\u3040-\u30FF]/.test(s)) return 'Japanese';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'Chinese';
   if (/[\u0370-\u03FF]/.test(s)) return 'Greek';
   if (/[\u10A0-\u10FF]/.test(s)) return 'Georgian';
   if (/[\u0900-\u097F]/.test(s)) return 'Hindi';
@@ -249,7 +260,10 @@ function detectScriptLanguage(text) {
   for (const [lang, cues] of LATIN_LANG_CUES) {
     if (cues.some((cue) => low.includes(cue))) return lang;
   }
-  return 'English';
+  if (/\b(?:the|you|your|you're|we're|they're|i'm|it's|don't|can't|won't|would|should|could|with|from|this|that|what|when|where|which|who|why|about|never|always|again)\b/i.test(s)) {
+    return 'English';
+  }
+  return 'Unknown';
 }
 
 function detectNonSong(track = {}) {
@@ -282,25 +296,16 @@ function inferGenreFromText(track) {
       }
     }
   }
-  return 'Pop';
+  return 'Unknown';
 }
 
 function inferEmotionFromText(genre, title) {
-  const hay = `${genre} ${title || ''}`.toLowerCase();
+  const hay = `${genre === 'Unknown' ? '' : genre} ${title || ''}`.toLowerCase().trim();
+  if (!hay) return 'Unknown';
   for (const [emotion, kws] of EMOTION_KEYWORDS) {
     if (kws.some((kw) => hay.includes(kw))) return emotion;
   }
-  return 'Energetic';
-}
-
-function defaultCountryForLanguage(language) {
-  const map = {
-    Chinese: 'China', Korean: 'South Korea', Japanese: 'Japan', Russian: 'Russia', Ukrainian: 'Ukraine',
-    German: 'Germany', French: 'France', Turkish: 'Turkey', Italian: 'Italy', Greek: 'Greece',
-    Polish: 'Poland', Hebrew: 'Israel', Georgian: 'Georgia', Kazakh: 'Kazakhstan', Hindi: 'India',
-    Persian: 'Iran',
-  };
-  return map[language] || 'International';
+  return genre && genre !== 'Unknown' ? 'Energetic' : 'Unknown';
 }
 
 function classifyTrack(track = {}) {
@@ -312,12 +317,21 @@ function classifyTrack(track = {}) {
   const rawLang = String(track.language || '').trim();
   const isInst = /\b(?:instrumental|symphony|quartet|orchestra)\b/i.test(text) || ['Instrumental Score', 'Classical', 'Instrumental'].includes(genre);
   const inferredLang = detectScriptLanguage(titleText);
-  const language = rawLang && rawLang !== 'Unknown' ? rawLang : isInst && inferredLang === 'English' ? 'Instrumental' : inferredLang;
+  const language = rawLang && rawLang !== 'Unknown'
+    ? rawLang
+    : isInst && (inferredLang === 'Unknown' || inferredLang === 'English')
+      ? 'Instrumental'
+      : inferredLang;
   const rawEmotion = String(track.emotion || '').trim();
   const emotion = rawEmotion && (taxonomy.valid_emotions || []).includes(rawEmotion) ? rawEmotion : inferEmotionFromText(genre, track.title);
+  // Country must come from verified artist metadata, NEVER guessed from sung language
   const rawCountry = String(track.country || '').trim();
-  const country = rawCountry && rawCountry !== 'Unknown' && !isBroadCountry(rawCountry) ? rawCountry : defaultCountryForLanguage(language);
-  const confidence = track.genre && track.language ? 'high' : genre !== 'Pop' || language !== 'English' ? 'medium' : 'low';
+  const country = rawCountry && rawCountry !== 'Unknown' && !isBroadCountry(rawCountry) ? rawCountry : 'Unknown';
+  const confidence = (track.genre && track.language && genre !== 'Unknown' && language !== 'Unknown')
+    ? 'high'
+    : (genre !== 'Unknown' || language !== 'Unknown')
+      ? 'medium'
+      : 'low';
   const vibeFamily = vibeFamilyForGenre(genre);
   return {
     videoId: track.videoId || track.id || '',
@@ -332,12 +346,37 @@ function classifyTrack(track = {}) {
   };
 }
 
-function expectedLanguagesForTitle(playlistTitle) {
-  const tokens = cleanAlnum(playlistTitle).split(' ');
-  for (const tok of tokens) {
-    if (REGIONAL_HINT_LANGUAGES.has(tok)) return REGIONAL_HINT_LANGUAGES.get(tok);
+function resolvePlaylistScope(playlistTitle) {
+  const cleaned = cleanAlnum(playlistTitle);
+  const tokens = cleaned.split(' ').filter(Boolean);
+  const filler = new Set(['playlist', 'list', 'music', 'songs', 'tracks', 'track', 'artist', 'artists', 'only']);
+  const langMod = new Set(['mix', 'language', 'lang', 'vocal', 'vocals', 'lyrics', 'sung', 'hits']);
+  const coreCountryTokens = tokens.filter((t) => !filler.has(t));
+  const coreCountryName = coreCountryTokens.join(' ');
+  const hasExplicitLangWord = tokens.some((t) => langMod.has(t));
+
+  if (coreCountryTokens.length && !hasExplicitLangWord) {
+    if (COUNTRY_HINT_TARGETS.has(coreCountryName)) {
+      return { mode: 'country', expectedCountries: [...COUNTRY_HINT_TARGETS.get(coreCountryName)], expectedLanguages: [] };
+    }
+    if (coreCountryTokens.every((t) => COUNTRY_HINT_TARGETS.has(t))) {
+      const cSet = new Set();
+      for (const t of coreCountryTokens) {
+        for (const c of COUNTRY_HINT_TARGETS.get(t)) cSet.add(c);
+      }
+      return { mode: 'country', expectedCountries: [...cSet], expectedLanguages: [] };
+    }
   }
-  return null;
+
+  const coreLangTokens = tokens.filter((t) => !filler.has(t) && !langMod.has(t));
+  if (coreLangTokens.length && coreLangTokens.every((t) => LANGUAGE_HINT_TARGETS.has(t))) {
+    const lSet = new Set();
+    for (const t of coreLangTokens) {
+      for (const l of LANGUAGE_HINT_TARGETS.get(t)) lSet.add(l);
+    }
+    return { mode: 'language', expectedCountries: [], expectedLanguages: [...lSet] };
+  }
+  return { mode: 'none', expectedCountries: [], expectedLanguages: [] };
 }
 
 function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
@@ -371,17 +410,34 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
       langCounts.set(info.language, (langCounts.get(info.language) || 0) + 1);
     }
   }
-  const hintedLangs = expectedLanguagesForTitle(playlistTitle);
+  const scope = resolvePlaylistScope(playlistTitle);
   const nonInstTotal = [...langCounts.values()].reduce((a, b) => a + b, 0);
   const sortedLangs = [...langCounts.entries()].sort((a, b) => b[1] - a[1]);
   const [domLang, domLangCount] = sortedLangs[0] || ['', 0];
-  const isRegional = Boolean(hintedLangs) || (domLang && domLang !== 'English' && nonInstTotal >= 4 && domLangCount / nonInstTotal >= 0.6);
-  const allowedLangs = new Set(hintedLangs || (isRegional ? [domLang] : []));
+  const dominantNonEnLang = domLang && domLang !== 'English' && nonInstTotal >= 4 && domLangCount / nonInstTotal >= 0.6;
+  const isCountryPlaylist = scope.mode === 'country';
+  const isLanguagePlaylist = scope.mode === 'language' || (!isCountryPlaylist && dominantNonEnLang);
+  const isRegional = isCountryPlaylist || isLanguagePlaylist;
+  const allowedLangs = new Set(scope.expectedLanguages.length ? scope.expectedLanguages : isLanguagePlaylist && domLang ? [domLang] : []);
+  const allowedCountries = new Set(scope.expectedCountries);
   const languageMismatches = [];
+  const countryMismatches = [];
 
-  if (isRegional && allowedLangs.size) {
+  if (isCountryPlaylist && allowedCountries.size) {
     for (const { track, info } of actionable) {
-      if (info.language && info.language !== 'Instrumental' && !allowedLangs.has(info.language)) {
+      if (info.country && info.country !== 'Unknown' && !allowedCountries.has(info.country)) {
+        countryMismatches.push({
+          videoId: track.videoId || track.id || '',
+          title: track.title,
+          artist: track.artist || '',
+          actualCountry: info.country,
+          expectedCountries: [...allowedCountries],
+        });
+      }
+    }
+  } else if (isLanguagePlaylist && allowedLangs.size) {
+    for (const { track, info } of actionable) {
+      if (info.language && !['Instrumental', 'Unknown'].includes(info.language) && !allowedLangs.has(info.language)) {
         languageMismatches.push({
           videoId: track.videoId || track.id || '',
           title: track.title,
@@ -455,19 +511,27 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
     }
   }
 
-  const penalty = Math.min(100, nonSongs.length * 8 + languageMismatches.length * 6 + vibeClashes.length * 5 + duplicates.length * 4);
-  const totalIssues = nonSongs.length + languageMismatches.length + vibeClashes.length + duplicates.length;
+  const penalty = Math.min(
+    100,
+    nonSongs.length * 8 +
+      languageMismatches.length * 6 +
+      countryMismatches.length * 6 +
+      vibeClashes.length * 5 +
+      duplicates.length * 4
+  );
+  const totalIssues = nonSongs.length + languageMismatches.length + countryMismatches.length + vibeClashes.length + duplicates.length;
   return {
     title: playlistTitle || 'Playlist',
     totalTracks: tracks.length,
     healthScore: Math.max(0, 100 - penalty),
     summary: {
       totalTracks: tracks.length,
-      cleanTracks: actionable.length - duplicates.length - vibeClashes.length - languageMismatches.length,
+      cleanTracks: actionable.length - duplicates.length - vibeClashes.length - languageMismatches.length - countryMismatches.length,
       distinctVibeFamilies: sortedFamilies.length,
-      dominantVibeFamily: domFamily || (isRegional ? 'regional_language' : 'mixed'),
+      dominantVibeFamily: domFamily || (isCountryPlaylist ? 'country_artist' : isRegional ? 'regional_language' : 'mixed'),
       vibeClashesCount: vibeClashes.length,
       languageMismatchesCount: languageMismatches.length,
+      countryMismatchesCount: countryMismatches.length,
       nonSongsCount: nonSongs.length,
       duplicatesCount: duplicates.length,
       needsClean: totalIssues > 0,
@@ -475,6 +539,7 @@ function auditPlaylist(tracks = [], playlistTitle = '', _preferences = '') {
     },
     vibeClashes,
     languageMismatches,
+    countryMismatches,
     nonSongs,
     duplicates,
     recommendedSplits,
@@ -493,6 +558,7 @@ function buildSmartPlaylistPlan(tracks = [], userRequest = '', playlistTitle = '
     ...audit.nonSongs.map((n) => ({ videoId: n.videoId, reason: `Non-song quarantined (${n.issue}) — excluded from cohesive playlists.` })),
     ...audit.duplicates.map((d) => ({ videoId: d.videoId, reason: `Duplicate of another upload (${d.duplicateOfVideoId}) — skipped to prevent repeats.` })),
     ...audit.languageMismatches.map((l) => ({ videoId: l.videoId, reason: `Language mismatch: ${l.actualLanguage} inside expected ${l.expectedLanguages.join('/')}.` })),
+    ...audit.countryMismatches.map((c) => ({ videoId: c.videoId, reason: `Country mismatch: ${c.actualCountry} inside expected ${c.expectedCountries.join('/')}.` })),
   ];
 
   const vibeBuckets = new Map();
@@ -571,7 +637,7 @@ function validateAndEnrichPlan(rawPlan, sourceTracks, playlistTitle = '') {
   const enrichedTracks = (rawPlan.tracks || []).map((t) => {
     const src = trackById.get(t.videoId) || {};
     const genre = normalizeGenre(t.genre);
-    const country = isBroadCountry(t.country) ? defaultCountryForLanguage(t.language) : t.country;
+    const country = !t.country || t.country === 'Unknown' || isBroadCountry(t.country) ? 'Unknown' : t.country;
     const ns = detectNonSong(src);
     if (ns && !reviewNotes.some((r) => r.videoId === t.videoId)) {
       reviewNotes.push({ videoId: t.videoId, reason: `Non-song quarantined (${ns}).` });

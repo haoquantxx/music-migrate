@@ -17,6 +17,7 @@ const {
   cleanSearchInputs,
   normalize,
   textSimilarity,
+  AUTO_MATCH_MIN_SCORE,
   scoreCandidate,
   score,
   parseImportedFiles,
@@ -113,10 +114,25 @@ function parseCookies(header='') { return Object.fromEntries(header.split(';').m
 function getSession(req,res) {
   const cookies=parseCookies(req.headers.cookie); let id=cookies.migrate_sid;
   const validIncoming=typeof id==='string'&&/^[A-Za-z0-9_-]{24,64}$/.test(id);
+  const existingSession=Boolean(validIncoming&&sessions.has(id));
   const isHttps=BASE.startsWith('https://')||req.headers['x-forwarded-proto']==='https';
   if(!validIncoming) { id=random(24); res.setHeader('Set-Cookie',`migrate_sid=${id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200${isHttps?'; Secure':''}`); }
-  if(!sessions.has(id)) { sessions.set(id,{id,oauth:{},tokens:{},checkpoints:new Map()}); }
-  const session=sessions.get(id); session.id=id; session.checkpoints||=new Map(); session.lastSeen=Date.now(); return session;
+  if(!sessions.has(id)) { sessions.set(id,{id,oauth:{},tokens:{},checkpoints:new Map(),appleSessionToken:random(24),appleTokenRequests:[]}); }
+  const session=sessions.get(id); session.id=id; session.hasExistingCookie=existingSession; session.appleSessionToken||=random(24); session.appleTokenRequests||=[]; session.checkpoints||=new Map(); session.lastSeen=Date.now(); return session;
+}
+function isAllowedSameOrigin(req) {
+  const fetchSite=String(req.headers['sec-fetch-site']||'').toLowerCase();
+  if(fetchSite&&!['same-origin','none'].includes(fetchSite))return false;
+  const origin=req.headers.origin;
+  if(!origin)return true;
+  try {
+    const parsedOrigin=new URL(origin);
+    const reqHost=String(req.headers.host||new URL(BASE).host).toLowerCase();
+    const allowedHosts=new Set([reqHost,new URL(BASE).host.toLowerCase()]);
+    if(reqHost.startsWith('127.0.0.1:'))allowedHosts.add(reqHost.replace('127.0.0.1:','localhost:'));
+    if(reqHost.startsWith('localhost:'))allowedHosts.add(reqHost.replace('localhost:','127.0.0.1:'));
+    return allowedHosts.has(parsedOrigin.host.toLowerCase());
+  } catch { return false; }
 }
 function send(res,status,data,headers={}) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data)); }
 function redirect(res,url) { res.writeHead(302,{Location:url,'Cache-Control':'no-store'});res.end(); }
@@ -172,10 +188,21 @@ async function jsonFetch(url,options={}) {
 function appleConfig() { const keyPath=process.env.APPLE_PRIVATE_KEY_PATH?path.resolve(__dirname,process.env.APPLE_PRIVATE_KEY_PATH):'';return {teamId:process.env.APPLE_TEAM_ID,keyId:process.env.APPLE_KEY_ID,keyPath,storefront:(process.env.APPLE_STOREFRONT||'us').trim().toLowerCase()}; }
 function appleConfigured() { const config=appleConfig();return Boolean(config.teamId&&config.keyId&&config.keyPath&&fs.existsSync(config.keyPath)); }
 function qqConfigured() { return Boolean(process.env.QQMUSIC_API_KEY); }
-function appleDeveloperToken() {
+function signAppleDeveloperJwt(ttlSeconds) {
   if(!appleConfigured())throw new Error('Configure APPLE_TEAM_ID, APPLE_KEY_ID, and APPLE_PRIVATE_KEY_PATH in .env first.');
+  const now=Math.floor(Date.now()/1000);
+  const config=appleConfig();const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+  const header=encode({alg:'ES256',kid:config.keyId,typ:'JWT'});const claims=encode({iss:config.teamId,iat:now,exp:now+ttlSeconds});
+  const unsigned=`${header}.${claims}`;const privateKey=fs.readFileSync(config.keyPath);
+  const signature=crypto.sign('sha256',Buffer.from(unsigned),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+  return { token:`${unsigned}.${signature}`, expiresAt:now+ttlSeconds };
+}
+function appleDeveloperToken() {
   const now=Math.floor(Date.now()/1000);if(appleDeveloperTokenCache&&appleDeveloperTokenCache.expiresAt>now+600)return appleDeveloperTokenCache.token;
-  const config=appleConfig();const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');const header=encode({alg:'ES256',kid:config.keyId,typ:'JWT'});const claims=encode({iss:config.teamId,iat:now,exp:now+60*60*24*180});const unsigned=`${header}.${claims}`;const privateKey=fs.readFileSync(config.keyPath);const signature=crypto.sign('sha256',Buffer.from(unsigned),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');const token=`${unsigned}.${signature}`;appleDeveloperTokenCache={token,expiresAt:now+60*60*24*180};return token;
+  appleDeveloperTokenCache=signAppleDeveloperJwt(60*60*24*180);return appleDeveloperTokenCache.token;
+}
+function appleBrowserDeveloperToken(ttlSeconds=600) {
+  return signAppleDeveloperJwt(Math.max(60,Math.min(900,Number(ttlSeconds)||600))).token;
 }
 async function appleApi(session,endpoint,options={},needsUser=false) {
   const headers={Authorization:`Bearer ${appleDeveloperToken()}`,...options.headers};
@@ -553,7 +580,7 @@ async function handleRequest(req,res,url,session){
     if(url.pathname==='/api/status'&&req.method==='GET'){
       const spClientId=getSpotifyClientId(session);const spQuota=getSpotifyQuotaState(spClientId);
       const spRetryAfter=spQuota.quotaResetAt>Date.now()?Math.ceil((spQuota.quotaResetAt-Date.now())/1000):0;
-      return send(res,200,{youtube:Boolean(session.tokens.google),youtubeRefreshReady:Boolean(session.tokens.google?.refreshToken),spotify:Boolean(session.tokens.spotify),spotifyRefreshReady:Boolean(session.tokens.spotify?.refreshToken),spotifyConfigured:Boolean(spClientId),spotifyCustomClientId:Boolean(session.spotifyClientId),spotifyClientIdHint:maskClientId(spClientId),spotifyQuotaRetryAfter:spRetryAfter,spotifyCachedTracks:persistentSpotifyCache.size,database:supabase.getStatus(),apple:Boolean(session.tokens.apple?.userToken),appleConfigured:appleConfigured(),qqConfigured:qqConfigured(),accounts:{youtube:session.accounts?.youtube||null,spotify:session.accounts?.spotify||null,apple:session.accounts?.apple||null},user:session.user?{email:session.user.email}:null,guest:!session.user,savedServices:session.savedLinks||{}});
+      return send(res,200,{youtube:Boolean(session.tokens.google),youtubeRefreshReady:Boolean(session.tokens.google?.refreshToken),spotify:Boolean(session.tokens.spotify),spotifyRefreshReady:Boolean(session.tokens.spotify?.refreshToken),spotifyConfigured:Boolean(spClientId),spotifyCustomClientId:Boolean(session.spotifyClientId),spotifyClientIdHint:maskClientId(spClientId),spotifyQuotaRetryAfter:spRetryAfter,spotifyCachedTracks:persistentSpotifyCache.size,database:supabase.getStatus(),apple:Boolean(session.tokens.apple?.userToken),appleConfigured:appleConfigured(),appleSessionToken:session.appleSessionToken,qqConfigured:qqConfigured(),accounts:{youtube:session.accounts?.youtube||null,spotify:session.accounts?.spotify||null,apple:session.accounts?.apple||null},user:session.user?{email:session.user.email}:null,guest:!session.user,savedServices:session.savedLinks||{}});
     }
     if(url.pathname==='/api/spotify/client-id'&&req.method==='POST'){
       const input=await bodyJson(req);const nextId=String(input.clientId||'').trim();
@@ -564,7 +591,20 @@ async function handleRequest(req,res,url,session){
       return send(res,200,{ok:true,spotifyConfigured:Boolean(activeId),spotifyCustomClientId:Boolean(session.spotifyClientId),spotifyClientIdHint:maskClientId(activeId),spotifyQuotaRetryAfter:retryAfter,disconnected:activeId!==prevId});
     }
     if(url.pathname==='/api/ai/status'&&req.method==='GET')return send(res,200,getAIStatus(auth.aiPreferenceOptions(session)));
-    if(url.pathname==='/api/apple/developer-token'&&req.method==='GET')return send(res,200,{developerToken:appleDeveloperToken(),storefront:appleConfig().storefront});
+    if(url.pathname==='/api/apple/developer-token'){
+      if(req.method!=='POST')return send(res,405,{error:'Use POST from an active session to request a short-lived Apple Music token.'},{Allow:'POST'});
+      if(!session.hasExistingCookie)return send(res,401,{error:'Initialize an app session before connecting Apple Music.'});
+      if(!isAllowedSameOrigin(req))return send(res,403,{error:'Cross-origin Apple token requests are not allowed.'});
+      const input=await bodyJson(req);
+      const presented=String(req.headers['x-migrate-session-token']||input.token||'');
+      if(!presented||presented!==session.appleSessionToken)return send(res,403,{error:'Invalid session token. Reload the page and try connecting Apple Music again.'});
+      if(input.consent!==true)return send(res,403,{error:'Agree to the Terms and review the Privacy Policy before connecting Apple Music.'});
+      const oneHourAgo=Date.now()-3600000;
+      session.appleTokenRequests=(session.appleTokenRequests||[]).filter(ts=>ts>oneHourAgo);
+      if(session.appleTokenRequests.length>=10)return send(res,429,{error:'Too many Apple Music session token requests. Wait a bit and retry.'});
+      session.appleTokenRequests.push(Date.now());
+      return send(res,200,{developerToken:appleBrowserDeveloperToken(600),expiresInSeconds:600,storefront:appleConfig().storefront});
+    }
     if(url.pathname==='/auth/apple/connect'&&req.method==='POST'){
       requireProvider('apple');const input=await bodyJson(req);if(typeof input.musicUserToken!=='string'||input.musicUserToken.length<20||input.musicUserToken.length>10000)return send(res,400,{error:'Apple Music did not return a valid user token.'});session.tokens.apple={userToken:input.musicUserToken};try{const storefront=await appleApi(session,'/v1/me/storefront',{},true);session.accounts={...session.accounts,apple:'Connected Apple Music account',appleStorefront:storefront.data?.[0]?.id||appleConfig().storefront};}catch(error){delete session.tokens.apple;throw error;}void auth.rememberService(session,'apple');return send(res,200,{ok:true,account:session.accounts.apple,storefront:session.accounts.appleStorefront});
     }
@@ -624,7 +664,7 @@ async function handleRequest(req,res,url,session){
           const candidates=existingHit?[existingHit]:destination==='apple'?await appleSearch(session,track):await spotifySearch(session,track,{quotaSaver,enrichPublic});
           const ranked=candidates.map(candidate=>({...candidate,...scoreCandidate(track,candidate)})).sort((a,b)=>b.score-a.score);
           const best=ranked[0];
-          tracks.push({...track,alreadyInTarget:Boolean(existingHit),match:best&&best.score>=82?best:null,candidates:ranked});
+          tracks.push({...track,alreadyInTarget:Boolean(existingHit),match:best&&best.score>=AUTO_MATCH_MIN_SCORE?best:null,candidates:ranked});
         }catch(err){
           if((err.status===429||err.reason==='QUOTA_EXCEEDED')&&tracks.length>0){
             const ckKey=`${destination}:${sourceProvider}:${input.playlistId}`;
