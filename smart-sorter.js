@@ -79,7 +79,7 @@ const GENRE_RULES = [
   ['Pop-Punk', ['pop-punk', 'pop punk', 'blink-182', 'sum 41', 'my chemical romance']],
   ['Alternative Rock', ['alternative rock', 'alt-rock', 'grunge', 'radiohead', 'nirvana', 'fontaines d.c.', 'arctic monkeys']],
   ['Vocal Jazz', ['vocal jazz', 'crooner', 'frank sinatra', 'ella fitzgerald', 'the ink spots', 'bing crosby', 'nat king cole', 'cab calloway']],
-  ['Chanson', ['chanson', 'estrada', 'charles aznavour', 'jacques brel', 'edith piaf', 'édith piaf', 'joe dassin', 'dalida']],
+  ['Chanson', ['chanson', 'estrada', 'charles aznavour', 'jacques brel', 'edith piaf', 'édith piaf', 'joe dassin', 'dalida', 'françoise hardy', 'francoise hardy', 'france gall', 'sylvie vartan', 'yves montand', 'georges brassens', 'serge gainsbourg']],
   ['Turbo-Folk', ['turbo-folk', 'turbo folk', 'azis', 'ceca', 'neda ukraden', 'tanja savic']],
   ['Comedy Rap', ['comedy rap', 'bbno$', 'yung gravy', 'lonely island']],
   ['Pop Rap', ['pop rap', 'oliver tree', 'pitbull', 'flo rida']],
@@ -105,7 +105,7 @@ const EMOTION_KEYWORDS = [
 const LATIN_LANG_CUES = [
   ['Portuguese', ['bossa', 'mpb', 'samba', 'garota', 'ipanema', 'chove chuva', 'sozinho', 'montagem', 'baile', 'funk carioca', 'você', 'coração', 'saudade']],
   ['Spanish', ['reggaeton', 'corridos', 'te quiero', 'bailando', 'la camisa', 'amor mío', 'el perdón', 'con calma', 'despacito']],
-  ['French', ['chanson', 'ne me quitte pas', 'la vie en rose', 'sous le ciel', 'je veux', 'amour plastique', 'aujourd', 'toujours']],
+  ['French', ['chanson', 'ne me quitte pas', 'la vie en rose', 'sous le ciel', 'je veux', 'amour plastique', 'aujourd', 'toujours', "l'amour", 'de lamour', 'le temps', 'tous les gar', 'mon amant', 'laisse tomber', 'emmenez-moi', "je t'aime"]],
   ['German', ['schrei nach liebe', 'du hast', 'deutschrap', 'vielleicht', 'schmerzen', 'liebe', 'nacht', 'herz', 'kleine']],
   ['Turkish', ['sevgi', 'yalan', 'aşk', 'kalbim', 'gözlerin', 'şarkı', 'beni']],
   ['Italian', ['felicità', 'italo disco', 'amore mio', 'ti amo', 'sarà perché', 'cantare']],
@@ -305,12 +305,13 @@ function defaultCountryForLanguage(language) {
 
 function classifyTrack(track = {}) {
   const nonSongReason = detectNonSong(track);
-  const text = `${track.title || ''} ${track.artist || ''}`;
+  const titleText = String(track.title || '');
+  const text = `${titleText} ${track.artist || ''}`;
   const rawGenre = track.genre ? normalizeGenre(track.genre) : '';
   const genre = rawGenre && rawGenre !== 'Unknown' ? rawGenre : inferGenreFromText(track);
   const rawLang = String(track.language || '').trim();
   const isInst = /\b(?:instrumental|symphony|quartet|orchestra)\b/i.test(text) || ['Instrumental Score', 'Classical', 'Instrumental'].includes(genre);
-  const inferredLang = detectScriptLanguage(text);
+  const inferredLang = detectScriptLanguage(titleText);
   const language = rawLang && rawLang !== 'Unknown' ? rawLang : isInst && inferredLang === 'English' ? 'Instrumental' : inferredLang;
   const rawEmotion = String(track.emotion || '').trim();
   const emotion = rawEmotion && (taxonomy.valid_emotions || []).includes(rawEmotion) ? rawEmotion : inferEmotionFromText(genre, track.title);

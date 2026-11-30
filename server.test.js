@@ -477,6 +477,16 @@ test('smart-sorter normalizes genres, detects scripts/non-songs/duplicates, and 
   assert.equal(detectScriptLanguage('Қайдасың'), 'Kazakh');
   assert.equal(detectScriptLanguage('Плакала є і'), 'Ukrainian');
   assert.equal(detectScriptLanguage('אהובי לב'), 'Hebrew');
+  assert.equal(detectScriptLanguage('Le temps de lamour'), 'French');
+  const hardyInfo = require('./smart-sorter').classifyTrack({
+    videoId: 'fCadGsFrj58',
+    title: 'le temps de lamour',
+    artist: 'francoise hardy',
+  });
+  assert.equal(hardyInfo.genre, 'Chanson');
+  assert.equal(hardyInfo.language, 'French');
+  assert.equal(hardyInfo.country, 'France');
+  assert.equal(hardyInfo.emotion, 'Nostalgic');
 
   // Mixed Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae + Boiler Room + duplicate
   const mixed = [

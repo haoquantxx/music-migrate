@@ -2,6 +2,10 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Chanson & French Title Classification Upgrade
+- **Bugfix · French chanson & unaccented French titles falling back to English Pop**: Added classic Chanson artists (including Françoise Hardy, France Gall, Sylvie Vartan, Serge Gainsbourg, Yves Montand, and Georges Brassens) and unaccented French title phrase cues (`le temps`, `l'amour`, `de lamour`, `tous les gar`, etc.) to [smart-sorter.js](smart-sorter.js), and ensured `classifyTrack()` infers singing language from the track title rather than inferring language from artist nationality alone.
+- **Tests**: Extended [server.test.js](server.test.js) to verify `"le temps de lamour"` by `"francoise hardy"` classifies automatically as `Chanson` · `French` · `France` · `Nostalgic`.
+
 ## 2026-11-30 — Hero and start-screen polish
 
 - **Why**: On a phone the sample chips wrapped mid-word, the start screen repeated its steps under the intro, and the sample note sat under the main buttons like a disclaimer.
