@@ -2,6 +2,11 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Landing copy v1
+
+- **Why**: The marketing page needed the approved wording, with claims engineering still has to check kept out of the visible sentences’ brackets.
+- **What**: [landing.js](landing.js) now holds Luna’s copy in `COPY`, including the headline “Your whole library, sorted into playlists that make sense, and moved where you want it.” Primary buttons say “Connect your library” and go to `/signup`. “See how it works” jumps to the steps. The six FAQs and the comparison with a typical transfer tool are hers. `[PLACEHOLDER: real match rate once measured]` stays on the page. `[CONFIRM: …]` notes live in `COPY.confirm` and in [docs/LANDING-COPY-CONFIRM.md](docs/LANDING-COPY-CONFIRM.md); the page strips those brackets before display. Privacy and Terms link to the existing pages.
+
 ## 2026-11-30 — Public landing page
 
 - **Why**: Visitors need a page that explains the product before an account exists. The workspace was the first URL.

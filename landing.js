@@ -8,108 +8,135 @@ const COPY = {
     privacy: '/privacy.html',
     terms: '/terms.html',
     youtube: 'https://www.youtube.com/t/terms',
+    how: '#how',
   },
   nav: { signIn: 'Sign in', signUp: 'Sign up' },
   hero: {
-    eyebrow: 'Music library transfer',
-    title1: 'Fewer songs left behind.',
-    title2: 'Playlists that stay one mood.',
-    lede: 'migrate looks up a recording by ISRC first, then offers an alternate version when the exact track is missing, and lists anything it still cannot match. It also groups your library by genre, mood, country, and language. You review both before a playlist is written.',
-    signUp: 'Sign up',
-    tryIt: 'Try it',
+    eyebrow: '',
+    title: 'Your whole library, sorted into playlists that make sense, and moved where you want it.',
+    lede: 'We group every song by genre, mood, country, and language, then move it to your new service or tidy the one you have. You review every playlist before anything is added, moved, or cleaned up.',
+    primary: 'Connect your library',
+    secondary: 'See how it works',
     fine: 'The animation is a sample. No account is connected.',
   },
   how: {
-    eyebrow: 'How it works',
-    title: 'Three steps, then you decide.',
+    eyebrow: '',
+    title: 'How it works',
     steps: [
-      { n: '1', title: 'Connect both sides', body: 'Pick where the playlists are and where they should go. Sign-in stays on Google, Spotify, and Apple. A file or a pasted list works too.' },
-      { n: '2', title: 'Review matches and groups', body: 'Each track shows a match, a possible alternate, or no match. Suggested playlists keep one genre, one mood, and one language.' },
-      { n: '3', title: 'Move only what you accept', body: 'Nothing is written until you confirm. A Spotify transfer from this session can be undone after you confirm that too.' },
+      { n: '1', title: 'Connect your library', body: 'Sign in to the service you use now. If you\'re moving, connect the one you\'re going to as well.' },
+      { n: '2', title: 'Review what we found', body: 'We match your songs and draft smart playlists from your whole library, grouped by genre, mood, country, and language. You see the matches, and every song we couldn\'t match, before anything is written.' },
+      { n: '3', title: 'Approve, then we make the change', body: 'When you\'re happy, we create those playlists on the destination, or apply the cleanup you approved on the library you already have.' },
     ],
   },
   match: {
-    eyebrow: 'Fewer missing songs',
-    title: 'Search in order. Show what failed.',
-    lede: 'A title search alone drops live versions, remixes, and tracks the destination has greyed out. migrate tries the recording code first, then an alternate, and keeps the misses on screen.',
+    eyebrow: '',
+    title: 'We look for the song, not just the first search result.',
+    lede: 'Switching services shouldn\'t mean a quieter library. Typical transfers miss songs when the exact listing isn\'t found, or they grab a live cut, a lyric video, or a random compilation instead of the recording you actually saved. Our search is built to recover more of what you already own: ISRC first (the standard code for one specific recording, used before a name search); then alternate versions (another official version of the same recording rather than stopping at not found); greyed-out and unavailable tracks are included in the search, not skipped; unmatched songs stay visible, and we never hide them or mark the transfer done as if complete. We will not guess a success rate here.',
+    placeholder: '[PLACEHOLDER: real match rate once measured]',
     steps: [
-      { k: '1', title: 'ISRC first', body: 'When the source and the destination both carry a recording code, that lookup comes before a text search.' },
-      { k: '2', title: 'Then an alternate', body: 'If the exact recording is missing, a live version, remix, or other edition can be offered. It is marked for review, not added in silence.' },
-      { k: '3', title: 'Unmatched stays visible', body: 'A song the catalog cannot place is listed as unmatched. It is not removed from the report.' },
+      { k: '1', title: 'ISRC first', body: 'The standard code for one specific recording, used before a name search.' },
+      { k: '2', title: 'Alternate versions', body: 'Another official version of the same recording, rather than stopping at not found.' },
+      { k: '3', title: 'Greyed-out tracks stay in the search', body: 'Unavailable tracks are included, not skipped.' },
+      { k: '4', title: 'Unmatched songs stay visible', body: 'We never hide them, or mark the transfer done as if it were complete.' },
     ],
   },
   group: {
-    eyebrow: 'Smart song grouping',
-    title: 'One genre, one mood, one language.',
-    lede: 'A liked list mixes countries and moods. migrate tags each track and proposes playlists you can accept, edit, or ignore. The source library is not changed by the suggestion.',
+    eyebrow: '',
+    title: 'Every song, grouped, and nothing changes until you say so.',
+    lede: 'A transfer that only copies the playlists you already have leaves the rest of your library as a pile of likes and loose tracks. We take the whole library and draft playlists grouped by genre, mood, country, and language. You see those draft playlists first. You can keep, edit, or discard them. No playlist is created, no track is moved, and no cleanup is applied until you review and approve. This is grouping of music you already have, not a generated mix of new recommendations.',
     trackTitle: '밤양갱',
     trackArtist: '비비',
     tags: [
       { k: 'Genre', v: 'K-pop' },
       { k: 'Mood', v: 'Bright' },
+      { k: 'Country', v: 'Korea' },
       { k: 'Language', v: 'Korean' },
     ],
     playlist: 'Korean · bright',
-    playlistMeta: 'Suggested playlist · not written yet',
+    playlistMeta: 'Draft playlist · not created until you approve',
   },
   compare: {
-    eyebrow: 'Compared with a typical transfer',
-    title: 'What you can see before anything changes.',
-    lede: 'This is a description of migrate next to a generic transfer, not a scoreboard of named products. Where a typical tool varies, the cell says so.',
+    eyebrow: '',
+    title: 'How this is different from a typical transfer',
+    lede: 'Plenty of tools will copy a playlist from one service to another. That\'s useful, and it\'s not all we do. Here\'s how we differ from a typical transfer tool, in terms we can stand behind.',
     caption: 'migrate compared with a typical transfer tool',
-    colTopic: 'Question',
+    colTopic: '',
+    colTypical: 'A typical transfer tool',
     colUs: 'migrate',
-    colTypical: 'Typical transfer tool',
+    close: 'A typical tool can still be a good choice if you only need to copy a short playlist as-is. If you care about the songs that usually go missing, or you want the rest of your library organized, not just duplicated, this is built for that.',
     rows: [
-      ['What is tried before a title search?', 'ISRC, when both catalogs have the code', 'Usually a title and artist search'],
-      ['A live, remix, or other edition of a missing song', 'Offered and marked for you to review', 'Varies: skipped, or added without a separate review'],
-      ['A song that cannot be matched', 'Listed as unmatched', 'Left off the new playlist. A missing list is not always shown'],
-      ['Grouping by genre, mood, country, and language', 'Yes, and you review it before anything is written', 'Not part of the transfer'],
-      ['When is a destination playlist written?', 'After you confirm the tracks', 'Often as soon as the transfer starts'],
-      ['Undo a Spotify transfer from this session', 'Yes, after a second confirmation', 'Varies by product'],
-      ['What happens to the source library?', 'It is read. It is not edited by the transfer', 'Usually read-only, but check that product'],
+      ['What gets copied', 'Your existing playlists, and often liked songs or albums', 'That, and smart playlists drafted from your whole library, grouped by genre, mood, country, and language.'],
+      ['When a song is hard to find', 'Many tools match on title, artist, album, sometimes ISRC, then leave misses for you to fix by hand', 'ISRC first, then alternate versions, including greyed-out or unavailable tracks. We show unmatched songs instead of hiding them.'],
+      ['Organizing the library', 'Typical tools keep your playlists as they are', 'Draft playlists from your existing library, grouped for you to review before any change.'],
+      ['When something is written', 'Some tools write as soon as the transfer runs', 'We wait for your approval before creating playlists or applying cleanup.'],
     ],
   },
   services: {
-    eyebrow: 'Services',
-    title: 'Where a library can start, and where it can land.',
-    lede: 'Marks on this page are drawn for migrate. They are not the official logos.',
+    eyebrow: '',
+    title: 'Services you can connect',
+    lede: 'You can move music to or from YouTube Music, Spotify, Apple Music, QQ Music, and NetEase Cloud Music, and you can start from a file import. What we can read or write depends on the service. We\'ll show you what\'s available when you connect. The marks here are drawn for migrate. They are not official logos.',
     items: [
-      { id: 'yt', name: 'YouTube Music', role: 'Source' },
-      { id: 'sp', name: 'Spotify', role: 'Source and destination' },
-      { id: 'file', name: 'CSV or JSON', role: 'Source' },
-      { id: 'qq', name: 'QQ Music', role: 'Source' },
-      { id: 'ne', name: 'NetEase', role: 'Pasted list' },
-      { id: 'am', name: 'Apple Music', role: 'Destination' },
+      { id: 'yt', name: 'YouTube Music' },
+      { id: 'sp', name: 'Spotify' },
+      { id: 'am', name: 'Apple Music' },
+      { id: 'qq', name: 'QQ Music' },
+      { id: 'ne', name: 'NetEase Cloud Music' },
+      { id: 'file', name: 'File import' },
     ],
   },
   trust: {
-    eyebrow: 'Privacy',
-    title: 'You see the change before it happens.',
+    eyebrow: '',
+    title: 'Your library stays yours.',
+    privacy: 'Privacy policy',
+    terms: 'Terms',
     items: [
-      { title: 'Review comes first', body: 'Matches and suggested groups are proposals. A destination playlist is written only after you confirm.' },
-      { title: 'The source is read', body: 'Transfer does not delete or rewrite the playlist you copied from.' },
-      { title: 'Undo asks', body: 'Rolling back a Spotify transfer from this session asks you to confirm, then removes what that transfer added.' },
-      { title: 'Tokens stay on the server', body: 'In this build, account tokens stay in server memory. They are not written into the page.' },
+      { body: 'You sign in with the music service itself. We never ask for your streaming password.' },
+      { body: 'We do not download, store, or stream your audio files. A transfer copies information about your music (titles, artists, and the playlists you approve) so the destination service can play its own catalog.' },
+      { body: 'We don\'t create playlists, move tracks, or clean up a library until you approve the draft.' },
+      { body: 'You can disconnect a music service at any time.' },
     ],
   },
   faq: {
-    eyebrow: 'Questions',
-    title: 'Before you connect an account',
+    eyebrow: '',
+    title: 'Questions',
     items: [
-      { q: 'Will this delete my source playlists?', a: 'No. The transfer reads the source. It does not delete or rewrite those playlists.' },
-      { q: 'What if a song cannot be found?', a: 'It stays in the result as unmatched, with the title and artist you started from. It is not dropped from the report.' },
-      { q: 'Does grouping change my library immediately?', a: 'No. Genre, mood, and language groups are suggestions. You review them before anything is saved or transferred.' },
-      { q: 'Can I undo a transfer?', a: 'A Spotify transfer made in this session can be undone after you confirm. Apple Music undo is not available in this build, because the public API used here does not remove playlists.' },
-      { q: 'Where do sign-in tokens live?', a: 'On the server, in memory, for this session. The page does not ask for your music-service password.' },
+      { q: 'Which music services can I use?', a: 'You can move music to or from YouTube Music, Spotify, Apple Music, QQ Music, and NetEase Cloud Music, and you can start from a file import. What we can read or write depends on the service. We\'ll show you what\'s available when you connect.' },
+      { q: 'Will you change or delete anything in my old library without asking?', a: 'No. We don\'t write anything, on the service you\'re leaving or the one you\'re moving to, until you review the draft and approve it. A transfer copies your music to the new service. It does not take it down from the old one unless you later approve a cleanup.' },
+      { q: 'What happens if a song can\'t be found?', a: 'We keep looking past a failed exact match: ISRC first, then alternate versions, including tracks that appear greyed out or unavailable. If we still can\'t match a song, we show it to you instead of hiding it. Some recordings simply aren\'t in the destination catalog, or aren\'t available in your country. Those will stay on the unmatched list.' },
+      { q: 'How do the smart playlists work?', a: 'We group every song in your library by genre, mood, country, and language, and we put those groups in front of you as draft playlists. You decide what to keep before any playlist is created. This uses music you already have. It is not a list of new recommendations.' },
+      { q: 'Can I tidy my current library without switching services?', a: 'Yes. If you want to stay where you are, you can use the same review flow to organize or clean up that library. Nothing is changed until you approve it.' },
+      { q: 'How do you handle my account and library data?', a: 'You authorize access through the music service\'s own sign-in. We don\'t ask for your streaming password, and we don\'t store your audio. The details are in our privacy policy.' },
     ],
   },
   close: {
-    title: 'Review the list. Then move it.',
-    lede: 'Sign up to connect a library, or sign in if you already have an account.',
-    signUp: 'Sign up',
-    tryIt: 'Try it',
+    title: 'Ready to see what your library looks like, organized?',
+    lede: 'Connect your account, review the matches and the draft playlists, and approve the change only when you\'re ready.',
+    primary: 'Connect your library',
+    secondary: 'See how it works',
+    fine: 'You can disconnect at any time. We don\'t change your library until you approve.',
   },
+  confirm: [
+    '[CONFIRM: file import is a source, and which formats that import accepts]',
+    '[CONFIRM: which services support transfer, and which support cleanup without switching]',
+    '[CONFIRM: nothing is written, on the source or the destination, until the draft is approved]',
+    '[CONFIRM: matching tries ISRC before a name search, and on which services that lookup exists]',
+    '[CONFIRM: alternate versions means another official version of the same recording, and lyric videos and unofficial uploads are never auto-picked]',
+    '[CONFIRM: greyed-out and unavailable tracks are included in the search, not skipped]',
+    '[CONFIRM: unmatched songs stay in a visible list, and low-confidence matches are flagged separately]',
+    '[CONFIRM: draft groups can be kept, edited, or discarded]',
+    '[CONFIRM: drafts are built only from the listener\'s own library, not from new recommendations]',
+    '[CONFIRM: liked songs, albums, and artists can be moved, and on which services]',
+    '[CONFIRM: sign-in is the music service\'s own OAuth flow, and we never ask for the streaming password]',
+    '[CONFIRM: audio files are not downloaded, stored, or streamed, and which metadata is retained]',
+    '[CONFIRM: disconnecting or revoking access deletes the tokens]',
+    '[CONFIRM: how tokens are stored, encrypted, and how long they are kept]',
+    '[CONFIRM: how long metadata is kept, and that it is not sold]',
+    '[CONFIRM: the exact service list and which direction each one supports]',
+    '[CONFIRM: a transfer reads the source and does not remove it unless a later cleanup is approved]',
+    '[CONFIRM: how genre, mood, country, and language grouping is produced]',
+    '[CONFIRM: what the first screen is after sign-in]',
+    '[PLACEHOLDER: real match rate once measured]',
+  ],
   footer: {
     privacy: 'Privacy',
     terms: 'Terms',
@@ -161,22 +188,26 @@ function read(path) {
   return path.split('.').reduce((obj, key) => (obj == null ? obj : obj[key]), COPY);
 }
 
+function visible(value) {
+  return String(value).replace(/\[CONFIRM:\s*([^\]]*)\]/g, '$1');
+}
+
 function fillCopy() {
-  $$('[data-copy]').forEach((el) => {
-    const value = read(el.dataset.copy);
-    if (typeof value === 'string') el.textContent = value;
+  $$('[data-copy]').forEach((node) => {
+    const value = read(node.dataset.copy);
+    if (typeof value === 'string') node.textContent = visible(value);
   });
-  $$('[data-href]').forEach((el) => {
-    const href = read(el.dataset.href);
-    if (typeof href === 'string') el.setAttribute('href', href);
+  $$('[data-href]').forEach((node) => {
+    const href = read(node.dataset.href);
+    if (typeof href === 'string') node.setAttribute('href', href);
   });
-  document.title = `${COPY.hero.title1} ${COPY.hero.title2} — ${COPY.brand}`;
+  document.title = `${visible(COPY.hero.title)} — ${COPY.brand}`;
 }
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text != null) node.textContent = text;
+  if (text != null) node.textContent = visible(text);
   return node;
 }
 
@@ -243,7 +274,8 @@ function renderServices() {
     const mark = el('span', 'service-logo');
     mark.innerHTML = LOGOS[item.id] || '';
     const copy = el('span', 'service-copy');
-    copy.append(el('b', null, item.name), el('small', null, item.role));
+    copy.append(el('b', null, item.name));
+    if (item.role) copy.append(el('small', null, item.role));
     li.append(mark, copy);
     list.append(li);
   });
@@ -253,7 +285,8 @@ function renderTrust() {
   const list = $('#trust-grid');
   COPY.trust.items.forEach((item) => {
     const li = el('li');
-    li.append(el('h3', null, item.title), el('p', null, item.body));
+    if (item.title) li.append(el('h3', null, item.title));
+    li.append(el('p', null, item.body));
     list.append(li);
   });
 }

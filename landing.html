@@ -28,14 +28,11 @@
     <section class="hero">
       <div class="hero-copy">
         <p class="eyebrow" data-copy="hero.eyebrow"></p>
-        <h1>
-          <span data-copy="hero.title1"></span>
-          <span data-copy="hero.title2"></span>
-        </h1>
+        <h1 data-copy="hero.title"></h1>
         <p class="lede" data-copy="hero.lede"></p>
         <div class="cta-row">
-          <a class="btn btn-primary" data-copy="hero.signUp" data-href="routes.signup" href="/signup">Sign up</a>
-          <a class="btn btn-ghost" data-copy="hero.tryIt" data-href="routes.signin" href="/signin">Try it</a>
+          <a class="btn btn-primary" data-copy="hero.primary" data-href="routes.signup" href="/signup">Connect your library</a>
+          <a class="btn btn-ghost" data-copy="hero.secondary" data-href="routes.how" href="#how">See how it works</a>
         </div>
         <p class="fine" data-copy="hero.fine"></p>
       </div>
@@ -55,6 +52,7 @@
         <p class="eyebrow" data-copy="match.eyebrow"></p>
         <h2 id="match-title" data-copy="match.title"></h2>
         <p class="lede" data-copy="match.lede"></p>
+        <p class="placeholder" data-copy="match.placeholder"></p>
       </div>
       <ol class="ladder" id="match-ladder"></ol>
     </section>
@@ -80,13 +78,14 @@
           <thead>
             <tr>
               <th scope="col" data-copy="compare.colTopic"></th>
-              <th scope="col" data-copy="compare.colUs"></th>
               <th scope="col" data-copy="compare.colTypical"></th>
+              <th scope="col" data-copy="compare.colUs"></th>
             </tr>
           </thead>
           <tbody id="compare-body"></tbody>
         </table>
       </div>
+      <p class="lede compare-close" data-copy="compare.close"></p>
     </section>
 
     <section class="band" id="services" aria-labelledby="services-title">
@@ -104,6 +103,10 @@
         <h2 id="trust-title" data-copy="trust.title"></h2>
       </div>
       <ul class="trust-grid" id="trust-grid"></ul>
+      <p class="trust-links">
+        <a data-copy="trust.privacy" data-href="routes.privacy" href="/privacy.html">Privacy policy</a>
+        <a data-copy="trust.terms" data-href="routes.terms" href="/terms.html">Terms</a>
+      </p>
     </section>
 
     <section class="band" id="faq" aria-labelledby="faq-title">
@@ -118,9 +121,10 @@
       <h2 data-copy="close.title"></h2>
       <p data-copy="close.lede"></p>
       <div class="cta-row">
-        <a class="btn btn-primary" data-copy="close.signUp" data-href="routes.signup" href="/signup">Sign up</a>
-        <a class="btn btn-ghost" data-copy="close.tryIt" data-href="routes.signin" href="/signin">Try it</a>
+        <a class="btn btn-primary" data-copy="close.primary" data-href="routes.signup" href="/signup">Connect your library</a>
+        <a class="btn btn-ghost" data-copy="close.secondary" data-href="routes.how" href="#how">See how it works</a>
       </div>
+      <p class="fine" data-copy="close.fine"></p>
     </section>
   </main>
 
