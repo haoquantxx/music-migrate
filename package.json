@@ -5,7 +5,7 @@
   "description": "Local music playlist transfer app",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test server.test.js"
+    "test": "node --test server.test.js review-repro.test.js owner-corrections.test.js"
   },
   "engines": { "node": ">=20" }
 }

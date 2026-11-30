@@ -10,7 +10,7 @@ Many music sorters optimize for "leave zero songs behind," which tempts them int
 
 - Mixing **Burna Boy / Rema (`Afrobeats`)** with **Tom Jobim / Caetano Veloso (`Bossa Nova` / `MPB`)**, **Brushy One String (`Reggae`)**, and **Sampaguita (`Rock`)** produces jarring vibe shifts even if all of them feel vaguely "global".
 - Mixing **Caravan Palace (`Electro-Swing`)** with **Ramin Djawadi (`Instrumental Score`)** and **Apashe (`Trap`)** breaks listening flow.
-- Treating artist nationality as vocal language drops English songs into `Germany`, `France`, `Spain`, or `Russia` playlists.
+- A country playlist follows the artist's country. An English-sung song by a German artist belongs in `Germany`. Sung language is a separate column and is not a reason to move that song.
 
 Our design in [smart-sorter.js](../smart-sorter.js) and [taxonomy.json](../taxonomy.json) enforces clean boundaries structurally instead of leaving them to guesswork.
 
@@ -54,10 +54,12 @@ When `auditPlaylist()` scans a non-regional vibe playlist containing multiple in
 
 ### C. Script & Orthography Verification (`detectScriptLanguage`)
 
-For regional or language playlists (explicit title clues like `Germany` / `France` / `Israel`, or `>= 60%` dominant non-English vocals):
+For a country playlist (a title such as `Germany`, `France`, or `Israel`), membership is the artist's country. Sung language is stored on the track and is not a mismatch by itself: Modern Talking's English lyric stays in `Germany`.
+
+Script detection still has to fill `sung_language` accurately:
 - Distinguishes Cyrillic **Kazakh** (`әөүұқғһң`) vs **Ukrainian** (`єіїґ`) vs **Russian** accurately before checking generic Cyrillic.
 - Distinguishes Arabic vs Persian (`پچژگک`), Hebrew, CJK, Greek, Georgian, and Devanagari scripts.
-- Flags foreign vocal leaks (e.g., an English song inside a `Germany` playlist) cleanly in `languageMismatches` while allowing `Instrumental` tracks where appropriate.
+- German lyrics stay German and Vivir Mi Vida stays Spanish. A language playlist, when the listener asked for one, can still group by `sung_language`. A country playlist does not.
 
 ### D. Non-Song & Mix Quarantine (`detectNonSong`)
 

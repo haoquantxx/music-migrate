@@ -30,7 +30,7 @@ Requires Node.js 20 or newer. The server uses Node built-ins; no npm packages ne
 
 After loading playlists from YouTube, Spotify, QQ Music, NetEase, or CSV/JSON files, select any playlist and use:
 
-- **◈ Audit vibes & clashes** (`POST /api/sort/audit`): Detects incompatible sonic vibe families mixed together (e.g. Afrobeats mixed with Bossa Nova/MPB, Rock, or Reggae), vocal language mismatches inside regional playlists, non-song DJ mixes/videos, and duplicate tracks — with one-click cleanup or split options.
+- **◈ Audit vibes & clashes** (`POST /api/sort/audit`): Detects incompatible sonic vibe families mixed together (e.g. Afrobeats mixed with Bossa Nova/MPB, Rock, or Reggae), non-song DJ mixes/videos, and duplicate tracks. Country playlists follow the artist's country; sung language is a separate field and does not by itself move a song. One-click cleanup or split options follow that rule.
 - **✧ Smart-sort / split playlist** (`POST /api/ai/suggest`): Classifies tracks cleanly using Built-in Smart Rules or Hybrid AI + Vibe Guardrails (post-validating LLM groups so bad catch-alls are automatically caught and split).
 - **Save sorted playlists to workspace** (`POST /api/sort/apply`): Saves cohesive split playlists straight into your session workspace so you can immediately **↓ Backup CSV** or **Transfer all playlists** to Spotify or Apple Music with ISRC matching and Smart Sync.
 

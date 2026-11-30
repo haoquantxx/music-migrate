@@ -5,7 +5,8 @@
  * Designed to prevent common sorting bugs for ANY listener:
  *   - Catch-all mixed vibe dumps (e.g. Afrobeats mixed with Bossa Nova, Rock, Reggae)
  *   - Decorative country/mood prefixes on genres ("Brazilian Phunk" -> "Phonk", "Russian Pop" -> "Pop")
- *   - Vocal language mismatches inside country/language playlists (artist origin != singing language)
+ *   - Country playlists follow the artist's country. Sung language is a separate field
+ *     and does not by itself move a song (an English lyric by a German artist stays in Germany).
  *   - Non-song DJ sets / Boiler Room videos / tutorials / interviews sneaking into playlists
  *   - Duplicate tracks across alternate uploads
  */
