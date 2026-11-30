@@ -11,6 +11,7 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
+  <div class="hero-screen">
   <header class="site-header">
     <a class="brand" href="/">
       <span class="brand-mark" aria-hidden="true">
@@ -23,9 +24,7 @@
       <a class="btn btn-primary" data-copy="nav.signUp" data-href="routes.signup" href="/signup">Sign up</a>
     </nav>
   </header>
-
-  <main id="main">
-    <section class="hero">
+    <section class="hero wrap">
       <div class="hero-copy">
         <p class="eyebrow" data-copy="hero.eyebrow"></p>
         <h1 data-copy="hero.title"></h1>
@@ -38,36 +37,46 @@
       </div>
       <div class="demo" id="demo" aria-live="polite"></div>
     </section>
+  </div>
 
-    <section class="band" id="how" aria-labelledby="how-title">
+  <main id="main">
+    <section class="band band-light" id="how" aria-labelledby="how-title">
+      <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-copy="how.eyebrow"></p>
         <h2 id="how-title" data-copy="how.title"></h2>
       </div>
       <ol class="steps" id="how-steps"></ol>
       <ul class="service-strip" id="how-services" aria-label="Services"></ul>
+      </div>
     </section>
 
-    <section class="band split" id="match" aria-labelledby="match-title">
+    <section class="band band-ink" id="match" aria-labelledby="match-title">
+      <div class="wrap split">
       <div>
         <p class="eyebrow" data-copy="match.eyebrow"></p>
         <h2 id="match-title" data-copy="match.title"></h2>
         <p class="lede" data-copy="match.lede"></p>
+        <div class="versus" id="match-visual"></div>
         <p class="placeholder" data-copy="match.placeholder"></p>
       </div>
       <ol class="ladder" id="match-ladder"></ol>
+      </div>
     </section>
 
-    <section class="band split" id="group" aria-labelledby="group-title">
-      <div>
+    <section class="band band-color" id="group" aria-labelledby="group-title">
+      <div class="wrap">
+      <div class="section-head">
         <p class="eyebrow" data-copy="group.eyebrow"></p>
         <h2 id="group-title" data-copy="group.title"></h2>
         <p class="lede" data-copy="group.lede"></p>
       </div>
-      <div class="group-visual" id="group-visual"></div>
+      <div class="mosaic" id="group-visual"></div>
+      </div>
     </section>
 
-    <section class="band" id="compare" aria-labelledby="compare-title">
+    <section class="band band-light" id="compare" aria-labelledby="compare-title">
+      <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-copy="compare.eyebrow"></p>
         <h2 id="compare-title" data-copy="compare.title"></h2>
@@ -87,18 +96,22 @@
         </table>
       </div>
       <p class="lede compare-close" data-copy="compare.close"></p>
+      </div>
     </section>
 
-    <section class="band" id="services" aria-labelledby="services-title">
+    <section class="band band-ink" id="services" aria-labelledby="services-title">
+      <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-copy="services.eyebrow"></p>
         <h2 id="services-title" data-copy="services.title"></h2>
         <p class="lede" data-copy="services.lede"></p>
       </div>
       <ul class="service-grid" id="service-grid"></ul>
+      </div>
     </section>
 
-    <section class="band" id="trust" aria-labelledby="trust-title">
+    <section class="band band-light tight" id="trust" aria-labelledby="trust-title">
+      <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-copy="trust.eyebrow"></p>
         <h2 id="trust-title" data-copy="trust.title"></h2>
@@ -108,17 +121,21 @@
         <a data-copy="trust.privacy" data-href="routes.privacy" href="/privacy.html">Privacy policy</a>
         <a data-copy="trust.terms" data-href="routes.terms" href="/terms.html">Terms</a>
       </p>
+      </div>
     </section>
 
-    <section class="band" id="faq" aria-labelledby="faq-title">
+    <section class="band band-light tight" id="faq" aria-labelledby="faq-title">
+      <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-copy="faq.eyebrow"></p>
         <h2 id="faq-title" data-copy="faq.title"></h2>
       </div>
       <div class="faq-list" id="faq-list"></div>
+      </div>
     </section>
 
-    <section class="closing">
+    <section class="band band-ink closing">
+      <div class="wrap">
       <h2 data-copy="close.title"></h2>
       <p data-copy="close.lede"></p>
       <div class="cta-row">
@@ -126,6 +143,7 @@
         <a class="btn btn-ghost" data-copy="close.secondary" data-href="routes.how" href="#how">See how it works</a>
       </div>
       <p class="fine" data-copy="close.fine"></p>
+      </div>
     </section>
   </main>
 

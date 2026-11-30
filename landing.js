@@ -231,20 +231,45 @@ function renderLadder() {
 
 function renderGroup() {
   const host = $('#group-visual');
-  const track = el('article', 'track-card');
-  track.append(el('b', null, COPY.group.trackTitle), el('small', null, COPY.group.trackArtist));
-  const tags = el('ul', 'tag-row');
-  COPY.group.tags.forEach((tag) => {
-    const li = el('li');
-    li.append(el('span', null, tag.k), el('b', null, tag.v));
-    tags.append(li);
+  if (!host) return;
+  const tones = ['de', 'chill', 'kpop', 'am', 'file', 'de', 'chill', 'kpop'];
+  const names = COPY.demo.groups.map((group) => group.name).concat(['Night', 'Piano', 'Brazil', 'Drive', 'Choir']);
+  names.forEach((name, index) => {
+    const card = el('article', 'art-card mosaic-card');
+    card.append(el('span', `art-cover tone-${tones[index % tones.length]}`, ''), el('b', null, name));
+    host.append(card);
   });
-  track.append(tags);
-  const arrow = el('div', 'group-arrow', '→');
-  arrow.setAttribute('aria-hidden', 'true');
-  const playlist = el('article', 'playlist-card');
-  playlist.append(el('span', 'mini-art', '♫'), el('b', null, COPY.group.playlist), el('small', null, COPY.group.playlistMeta));
-  host.append(track, arrow, playlist);
+}
+
+function renderVersus() {
+  const host = $('#match-visual');
+  if (!host) return;
+  const before = el('article', 'versus-card');
+  before.append(el('h3', null, 'First result'));
+  const miss = el('div', 'result-row is-unmatched');
+  miss.append(el('b', null, 'Garota de Ipanema'), el('small', null, 'Not found'));
+  const wrong = el('div', 'result-row is-review');
+  wrong.append(el('b', null, 'Boiler Room DJ set'), el('small', null, 'Dropped'));
+  before.append(miss, wrong);
+  const after = el('article', 'versus-card is-kept');
+  after.append(el('h3', null, 'Kept in view'));
+  const exact = el('div', 'result-row is-matched');
+  exact.append(el('b', null, '밤양갱'), el('small', null, 'ISRC match'));
+  const alt = el('div', 'result-row is-review');
+  alt.append(el('b', null, 'Garota de Ipanema'), el('small', null, 'Alternate · review'));
+  const none = el('div', 'result-row is-unmatched');
+  none.append(el('b', null, 'Boiler Room DJ set'), el('small', null, 'Unmatched, still listed'));
+  after.append(exact, alt, none);
+  host.append(before, after);
+}
+
+function scoreCell(kind, text) {
+  const td = document.createElement('td');
+  td.className = `score score-${kind}`;
+  const icon = el('span', 'score-icon', kind === 'yes' ? '✓' : '✕');
+  icon.setAttribute('aria-hidden', 'true');
+  td.append(icon, el('p', null, text));
+  return td;
 }
 
 function renderTable() {
@@ -253,7 +278,7 @@ function renderTable() {
     const tr = document.createElement('tr');
     const topic = el('th', null, row[0]);
     topic.scope = 'row';
-    tr.append(topic, el('td', null, row[1]), el('td', null, row[2]));
+    tr.append(topic, scoreCell('no', row[1]), scoreCell('yes', row[2]));
     body.append(tr);
   });
 }
@@ -417,6 +442,7 @@ renderSteps();
 renderHowServices();
 renderLadder();
 renderGroup();
+renderVersus();
 renderTable();
 renderServices();
 renderTrust();

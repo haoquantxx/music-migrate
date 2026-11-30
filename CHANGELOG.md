@@ -2,6 +2,11 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Visual polish
+
+- **Why**: The pages were hard to look at. Flat grey panels, black buttons, and plain color blocks made the marketing page and the start screen feel unfinished next to the service colors already in the tiles.
+- **What**: [landing.css](landing.css) and [styles.css](styles.css) only. Same sections, same steps, same sentences. The hero is a full dark screen with larger type and a white button. Artwork covers pick up a simple disc and bar so they read as covers. Dark bands use translucent cards so the type stays light on dark. The start screen uses the same violet accent, larger service tiles, and a soft color wash behind the workspace. [landing.js](landing.js) shows the comparison sentences beside the check and cross instead of tucking them away.
+
 ## 2026-11-30 — Landing page color
 
 - **Why**: The marketing page had gone grey and black while the app start screen still used service colors and artwork.
