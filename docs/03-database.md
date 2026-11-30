@@ -1,8 +1,8 @@
 # Database Setup (Supabase Postgres)
 
-By the end of this page, your `migrate` server saves every shared track lookup, quota cooldown timestamp, interrupted playlist checkpoint, and session rollback record into **Supabase Postgres** — while falling back safely to local files if Supabase credentials are omitted.
+By the end of this page, your `migrate` server saves the shared track cache and quota cooldowns in **Supabase Postgres**, and each signed-in person’s playlists, sort results, transfer history, checkpoints, and preferences in rows that only that person can read. If the Supabase keys are omitted, the server falls back to memory and local files.
 
-Notice what is **not** stored in Postgres: Google, Spotify, and Apple user OAuth access/refresh tokens stay strictly in server RAM so database rows never contain live account credentials.
+Notice what is **not** stored in Postgres: Google, Spotify, and Apple user OAuth access/refresh tokens stay in server RAM. migrate account passwords are checked by Supabase Auth and are not written to these tables. The browser never receives Supabase tokens; the server keeps the session in `HttpOnly` cookies.
 
 ---
 
@@ -20,93 +20,120 @@ Log in at [Supabase](https://supabase.com/dashboard) and click **New project**. 
 
 ## 2. Understand and run the migration SQL
 
-Open **SQL Editor → New query** in your Supabase Dashboard and paste [supabase/schema.sql](../supabase/schema.sql):
+Open **SQL Editor → New query** and paste [supabase/schema.sql](../supabase/schema.sql). If this project already has the original four tables, paste [supabase/migrations/20261130120000_user_accounts.sql](../supabase/migrations/20261130120000_user_accounts.sql) instead. Both files are safe to run more than once.
 
-```sql
-create table if not exists public.track_match_cache (
-  cache_key text primary key,
-  kind text not null default 'spotify',
-  isrc text default '',
-  title_norm text default '',
-  artist_norm text default '',
-  payload jsonb not null,
-  updated_at timestamptz not null default now()
-);
+### What belongs to one person
 
-create index if not exists idx_track_match_cache_isrc
-  on public.track_match_cache (isrc)
-  where isrc <> '';
+| Table | What it stores |
+| :--- | :--- |
+| `user_playlists` | Imported and sorted playlists |
+| `sort_results` | Audit, suggestion, and apply summaries |
+| `transfer_history` | Undo records |
+| `migration_checkpoints` | Partial match progress |
+| `user_preferences` | That listener’s sorting notes |
+| `user_service_links` | Display name of a connected Spotify, YouTube, or Apple account. No tokens. |
 
-create index if not exists idx_track_match_cache_updated
-  on public.track_match_cache (updated_at desc);
+Each of those tables has `user_id uuid references auth.users(id) on delete cascade` and indexes on `user_id`. Row Level Security is forced on. Policies are `to authenticated` and use `(select auth.uid()) = user_id`. Insert and update policies include `with check`, so a row cannot be reassigned to someone else. `anon` has no grants on these tables.
 
-create table if not exists public.transfer_history (
-  tx_id text primary key,
-  session_id text not null,
-  destination text not null,
-  action text not null,
-  playlist_id text,
-  playlist_name text not null,
-  playlist_url text,
-  added_uris jsonb not null default '[]'::jsonb,
-  added_count integer not null default 0,
-  skipped_existing integer not null default 0,
-  rolled_back boolean not null default false,
-  created_at timestamptz not null default now()
-);
+`user_id` is nullable on `transfer_history` and `migration_checkpoints` so older rows can stay in place. New signed-in writes always set it. A null `user_id` does not match `auth.uid()`, so those old rows stay invisible to signed-in people.
 
-create index if not exists idx_transfer_history_session
-  on public.transfer_history (session_id, created_at desc);
+### What stays shared
 
-create table if not exists public.spotify_quota_states (
-  client_id text primary key,
-  quota_reset_at bigint not null default 0,
-  updated_at timestamptz not null default now()
-);
+`track_match_cache` and `spotify_quota_states` have no `user_id`. RLS is enabled and there are no policies for them. `anon` and `authenticated` are revoked. Only `SUPABASE_SECRET_KEY` can read the catalog cache. If one person already resolved a song, the next person can reuse that match without another Spotify search.
 
-create table if not exists public.migration_checkpoints (
-  checkpoint_key text primary key,
-  session_id text not null,
-  source text not null,
-  playlist_id text not null,
-  playlist_title text not null,
-  destination text not null,
-  matched_tracks jsonb not null default '[]'::jsonb,
-  total_tracks integer not null default 0,
-  stopped_at integer not null default 0,
-  updated_at timestamptz not null default now()
-);
-
-create index if not exists idx_migration_checkpoints_session
-  on public.migration_checkpoints (session_id, updated_at desc);
-
-alter table public.track_match_cache enable row level security;
-alter table public.transfer_history enable row level security;
-alter table public.spotify_quota_states enable row level security;
-alter table public.migration_checkpoints enable row level security;
-```
-
-### Why the schema is structured this way
-
-- **RLS is enabled with no `anon` or `authenticated` policies**: The public browser Data API (`sb_publishable_...` / `anon`) cannot read or write any rows in these tables. Only your Node backend connects with `SUPABASE_SECRET_KEY`, which runs with elevated server privileges and bypasses RLS cleanly.
-- **No plaintext session cookies in DB**: [supabase-store.js](../supabase-store.js) hashes the `migrate_sid` cookie using SHA-256 (`hashSessionId`) before writing `session_id` to `transfer_history` and `migration_checkpoints`.
-- **Global cache across users (`track_match_cache`)**: If Student A already resolved `"Lana Del Rey - Video Games"`, Student B gets that match directly from Postgres without spending a Spotify API call.
+[supabase-store.js](../supabase-store.js) still hashes the browser’s `migrate_sid` before writing `session_id`. When someone is signed in, list and write calls also send `user_id`, and they send the person’s access token with the anon key when both are available so Postgres enforces the policy. The secret key remains the fallback for the shared cache.
 
 ---
 
-## 3. Add your project URL and Secret key to `.env`
+## 3. Add the project URL and both keys to `.env`
 
-In your Supabase Dashboard, go to **Project Settings → API Keys** (`https://supabase.com/dashboard/project/<project-ref>/settings/api-keys`):
+In **Project Settings → API Keys**:
 
-1. Copy your **Project URL** (`https://<project-ref>.supabase.co`).
-2. Copy or create a **Secret key** (`sb_secret_...`) — or legacy `service_role` key if using an older project.
-
-Add both to `.env` (never commit `.env` or expose `SUPABASE_SECRET_KEY` in browser JavaScript):
+1. Copy the **Project URL** (`https://<project-ref>.supabase.co`).
+2. Copy the **anon / publishable key** (`sb_publishable_...` or the legacy `anon` JWT). The Node server uses it to call Supabase Auth. It is not a browser key in this app.
+3. Copy the **secret key** (`sb_secret_...`) or the legacy `service_role` key.
 
 ```env
 SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_ANON_KEY=sb_publishable_your_key_here
 SUPABASE_SECRET_KEY=sb_secret_your_key_here
 ```
+
+Keep all three in the server environment only. Do not commit `.env`, and do not send any of these values to the browser.
+
+---
+
+## 3b. Turn on email accounts and SMTP
+
+Auth calls go from [auth.js](../auth.js) to Supabase Auth REST (`/auth/v1/signup`, `/token`, `/logout`, `/recover`, `/verify`, `/user`). The browser only talks to this Node server.
+
+In the Supabase dashboard:
+
+1. Open **Authentication → Sign In / Providers → Email**. Enable Email. Turn **Confirm email** on if you want a confirmation link before the first sign-in. Leave sign-ups open.
+2. Set the password minimum to at least **8**. The server rejects shorter passwords before calling Supabase. The server also caps passwords at 72 characters, which is the length bcrypt will actually use.
+3. Open **Authentication → URL Configuration**.
+   - **Site URL**: your public origin, the same value as `APP_BASE_URL` (for local work, `http://127.0.0.1:8787`).
+   - **Redirect URLs**: add `http://127.0.0.1:8787/auth.html` and `https://<your-domain>/auth.html`.
+4. Open **Authentication → Emails → SMTP**. The built-in mailer is only for light testing and is rate-limited. For a public site, add your SMTP host, port, username, password, and sender address (for example Resend, Postmark, or Amazon SES).
+5. Optional, recommended: edit the **Confirm signup** and **Reset password** templates so the link hits this server and the token never sits in the browser address bar.
+
+Confirm signup:
+
+```html
+<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email">Confirm your email</a>
+```
+
+Reset password:
+
+```html
+<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery">Reset your password</a>
+```
+
+`{{ .SiteURL }}` must be the migrate origin, not the `supabase.co` host. The default Supabase confirmation link also works: the server sets `redirect_to` to `/auth.html`, and [auth-ui.js](../auth-ui.js) copies the hash into an httpOnly cookie and then removes it from the address bar.
+
+Sign-up, sign-in, and password reset use the same generic messages whether or not the email is already registered. Auth routes are rate-limited per IP. Cookie-authenticated POST requests must send the `mm_csrf` cookie back in the `X-CSRF-Token` header.
+
+### Guest mode
+
+Someone can import a file, paste a list, audit, and smart-sort without an account. Those results stay in server memory. Saving them, connecting Spotify / YouTube / Apple Music, reading history, and migrating require a signed-in account. `POST /api/sort/apply` still previews the split for a guest and adds `prompt` telling them to sign up. `POST /api/transfer` returns `401` with `code: "AUTH_REQUIRED"`.
+
+### Accounts the server exposes
+
+| Route | Purpose |
+| :--- | :--- |
+| `GET /api/auth/session` | `{ user: { email } or null, csrfToken, guest }` |
+| `POST /api/auth/signup` | Create an account. Confirmation email when Supabase requires it. |
+| `POST /api/auth/signin` | Sets `mm_at` and `mm_rt` cookies. |
+| `POST /api/auth/signout` | Revokes the Auth session and clears the cookies. |
+| `POST /api/auth/forgot` | Sends the reset mail. |
+| `GET /auth/confirm` | Verifies `token_hash` from the email. |
+| `POST /api/auth/reset` | Sets a new password for the recovery session. |
+| `POST /api/auth/refresh` | Rotates the access token from the refresh cookie. |
+| `GET` / `PUT /api/preferences` | That person’s sorting notes. |
+| `GET /api/library` | Titles of saved playlists. |
+
+Cookies: `mm_at` and `mm_rt` are `HttpOnly; Secure; SameSite=Lax`. `mm_csrf` is readable by the page so it can be echoed in the header. `Secure` is always set. Current Chrome and Firefox accept that on `http://127.0.0.1`.
+
+---
+
+## 3c. What Remy and Kai need to integrate
+
+The account pages are [auth.html](../auth.html), [auth.css](../auth.css), and [auth-ui.js](../auth-ui.js). They follow the ink-and-canvas direction from the workspace UI and do not edit that layout except for a small mount.
+
+1. Keep this mount. Put `#mm-account-menu` in the top bar if the workspace chrome moves:
+
+```html
+<div id="mm-account-menu"></div>
+<script src="/auth-ui.js" defer></script>
+```
+
+2. On every `POST`, `PUT`, `PATCH`, and `DELETE`, send header `X-CSRF-Token` with the `mm_csrf` cookie value. [app.js](../app.js) already does this in `api()`.
+3. When a response has `code: "AUTH_REQUIRED"`, show its `error` text and link to `/auth.html?mode=signup`. Do not treat that 401 as a Spotify reconnect.
+4. `GET /api/status` now includes `user` (`{ email }` or `null`), `guest`, and `savedServices` (labels only). `POST /api/sort/apply` includes `persisted`, `guest`, and `prompt`.
+5. Do not read `mm_at` or `mm_rt`. Do not put Supabase keys or tokens in `localStorage`.
+6. New pages: `/auth.html?mode=signup`, `signin`, `forgot`, and `reset`.
+
+The server module is [auth.js](../auth.js). It is not a static file. A request for `/auth.js` returns 404.
 
 ### Header nuance: `sb_secret_...` vs. legacy JWT keys
 
@@ -136,7 +163,10 @@ Without installing `@supabase/supabase-js`, [supabase-store.js](../supabase-stor
 | `getCachedEntry` / `upsertCacheEntry` | Read-through & `on_conflict=cache_key` upsert | Shares Deezer ISRC and Spotify matches globally across users |
 | `recordTransfer` / `listTransfers` / `markRolledBack` | Session transfer & Undo audit log | Keeps rollback (`Undo`) buttons working even after server restarts |
 | `loadQuotaStates` / `saveQuotaReset` | Persist `QUOTA_EXCEEDED` deadlines per `client_id` | Prevents server restarts from hammering Spotify during cooldown |
-| `saveCheckpoint` / `listCheckpoints` / `deleteCheckpoint` | Save/resume interrupted matches (`429` mid-playlist) | Lets users review already-matched songs without re-searching |
+| `saveCheckpoint` / `listCheckpoints` / `deleteCheckpoint` | Save/resume interrupted matches (`429` mid-playlist) | Lets a signed-in person review already-matched songs without re-searching |
+| `savePlaylist` / `listPlaylists` / `saveSortResult` | Persist imported playlists and sort summaries | Stores them with `user_id` so a later sign-in can reload that library |
+| `getPreferences` / `savePreferences` | Read and write `user_preferences` | Keeps one listener’s notes off everyone else’s suggestions |
+| `saveServiceLink` / `listServiceLinks` | Remember a connected service label | Stores the display name only. OAuth tokens stay in memory |
 
 Every helper uses a `6000ms` timeout and catches network errors cleanly — if Postgres is unreachable or `.env` keys are blank, `migrate` drops back to RAM + `spotify-search-cache.json` without crashing.
 
@@ -150,7 +180,7 @@ Every helper uses a `6000ms` timeout and catches network errors cleanly — if P
 npm test
 ```
 
-The test `createSupabaseStore falls back cleanly when unconfigured and syncs PostgREST endpoints when configured` in [server.test.js](../server.test.js) verifies local fallback, both `sb_secret_...` and legacy JWT header modes, cache upserts/warming, transfer history, rollback updates, quota states, and checkpoints.
+[server.test.js](../server.test.js) still covers local fallback, both `sb_secret_...` and legacy JWT header modes, cache upserts, and guest import/sort. [auth.test.js](../auth.test.js) covers signup, sign-in, anonymous rejection of `/api/history`, cookie flags, and two users who cannot read each other’s rows.
 
 2. **Test against your live Supabase project**:
    - Restart `npm start` cleanly.
@@ -158,7 +188,7 @@ The test `createSupabaseStore falls back cleanly when unconfigured and syncs Pos
 
 ```bash
 curl -s http://127.0.0.1:8787/api/status | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.database)"
-# Expected once .env has both URL & key:
+# Expected once .env has the URL and secret key:
 # { configured: true, host: '<project-ref>.supabase.co', backend: 'supabase+local' }
 ```
 

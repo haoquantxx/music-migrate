@@ -49,7 +49,7 @@ The workflow incorporates patterns studied across open-source and commercial mus
 
 See [Soundiiz transfer capability notes](https://support.soundiiz.com/hc/en-us/articles/40798310369426-What-Soundiiz-Can-and-Cannot-Transfer), [Spotify playlist API](https://developer.spotify.com/documentation/web-api/concepts/playlists), and provider structured-output docs for [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs), [Claude](https://docs.anthropic.com/en/docs/build-with-claude/structured-outputs), and [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).
 
-Do not send account passwords or sign-in codes to anyone. Sign-in happens on Google, Spotify, and Apple directly. API keys belong only in the ignored local `.env` file.
+Do not send migrate passwords or music-service sign-in codes to anyone. Google, Spotify, and Apple sign-in still happen on those services. The migrate account password is sent only from this server to Supabase Auth and is not stored in the app database. API keys belong only in the ignored local `.env` file.
 
 ## Provider setup
 
@@ -85,12 +85,14 @@ If you want to publish `migrate` for other people to use without hitting a share
 
 ### Supabase Postgres database (optional, recommended for publishing)
 
-By default, match caches live in local JSON (`spotify-search-cache.json`) and transfer history stays in server RAM. When publishing as a website, connect **Supabase Postgres** so the global match cache, partial progress checkpoints, Spotify cooldown windows, and transfer/rollback history persist across restarts and are shared across users:
+Accounts are email and password through Supabase Auth. Open `/auth.html` to sign up, sign in, or reset a password. A guest can import and sort in memory. Saving playlists, connecting a music service, and migrating require an account. The server keeps the session in `HttpOnly` cookies.
+
+When publishing, connect **Supabase Postgres** so the shared match cache survives restarts and each person’s library, history, checkpoints, and preferences stay on their `user_id`:
 
 1. Create a project at [Supabase](https://supabase.com/dashboard).
-2. Open **SQL Editor** in Supabase and run [`supabase/schema.sql`](supabase/schema.sql). This creates `track_match_cache`, `transfer_history`, `spotify_quota_states`, and `migration_checkpoints` with **Row Level Security (RLS)** enabled and no public anon policies.
-3. Add `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or legacy `SUPABASE_SERVICE_ROLE_KEY`, from Project Settings -> API Keys) to your server `.env`. Only the Node server uses the secret key; OAuth tokens stay strictly in server memory.
-4. For cloud hosting (Docker / Render / Fly / Railway), use the included [`Dockerfile`](Dockerfile), set `HOST=0.0.0.0`, and set `APP_BASE_URL` + provider OAuth redirect URIs to your HTTPS domain.
+2. Open **SQL Editor** and run [`supabase/schema.sql`](supabase/schema.sql). An existing database can run [`supabase/migrations/20261130120000_user_accounts.sql`](supabase/migrations/20261130120000_user_accounts.sql) instead.
+3. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SECRET_KEY` to the server `.env`. All three stay on the server. Enable Email auth and SMTP as described in [03 · Database](docs/03-database.md).
+4. For cloud hosting (Docker / Render / Fly / Railway), use the included [`Dockerfile`](Dockerfile), set `HOST=0.0.0.0`, and set `APP_BASE_URL` plus provider OAuth redirect URIs to your HTTPS domain.
 
 ### Apple Music destination
 
@@ -119,9 +121,9 @@ No official public consumer playlist API is currently available to this prototyp
 - QQ Music imports use Tencent's [official QQ Music skills](https://github.com/tencentmusic/qqmusic-skills) with a user-bound key. This app reads a user-selected playlist only; it does not write a playlist back to QQ Music. NetEase is supported through pasted track metadata because no official public consumer playlist API is available to this prototype. Do not use reverse-engineered private endpoints as a substitute for provider authorization.
 - AI analysis handles up to 500 tracks per playlist across YouTube, Spotify, local CSV/JSON, QQ Music, and NetEase sources. It cannot classify private or deleted entries that an API omits, and it does not independently listen to or verify the audio. Low-confidence tags should be reviewed.
 - AI confidence labels are model-reported, not calibrated probabilities. Track classification is based on text metadata, not audio playback.
-- OAuth sessions and tokens live in server memory and are cleared when the server exits. This is a local, single-user development build, not a production multi-user service.
+- Music-service OAuth tokens live in server memory and are cleared when the server exits or the person signs out. Saved playlists and transfer history stay in Supabase under that person’s `user_id` when the database is configured. Guest import and sorting stay in memory until they sign up.
 - Account connection and AI provider configuration are separate: a Google/Spotify login does not provide an AI API key.
 
 ## Policies and privacy
 
-Read the in-app Privacy Policy at `http://127.0.0.1:8787/privacy.html` and Terms at `http://127.0.0.1:8787/terms.html`. This app does not request or store your account passwords. YouTube data is attributed to YouTube in the app and is handled in line with Google's API terms and policies. Spotify catalog content is used only to search and display track matches; it is not used to train AI models.
+Read the in-app Privacy Policy at `http://127.0.0.1:8787/privacy.html` and Terms at `http://127.0.0.1:8787/terms.html`. Music-service passwords stay with Google, Spotify, and Apple. A migrate account password is checked by Supabase Auth and is not stored by this app. YouTube data is attributed to YouTube and is handled in line with Google's API terms and policies. Spotify catalog content is used only to search and display track matches; it is not used to train AI models.
