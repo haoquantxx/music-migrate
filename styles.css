@@ -1065,34 +1065,6 @@ body.policy-page { height: auto; overflow: auto; }
   max-width: 16ch;
 }
 .hero .lede { font-size: 17px; max-width: 46ch; }
-.hero-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 22px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.hero-steps li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 0 14px 0 6px;
-  border-radius: 999px;
-  background: var(--surface-solid);
-  border: 1px solid var(--line);
-}
-.hero-steps b {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 13px;
-}
 .route-stage {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 0.8fr);

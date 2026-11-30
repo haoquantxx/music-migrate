@@ -2,6 +2,11 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Hero and start-screen polish
+
+- **Why**: On a phone the sample chips wrapped mid-word, the start screen repeated its steps under the intro, and the sample note sat under the main buttons like a disclaimer.
+- **What**: [landing.css](landing.css) keeps the sample chips on one line and lets that row scroll. The sample sentence sits under the card, smaller and dimmer. [index.html](index.html) drops the three step pills; the six-step bar at the top stays.
+
 ## 2026-11-30 — Visual polish
 
 - **Why**: The pages were hard to look at. Flat grey panels, black buttons, and plain color blocks made the marketing page and the start screen feel unfinished next to the service colors already in the tiles.
