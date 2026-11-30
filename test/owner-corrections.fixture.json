@@ -1,0 +1,420 @@
+{
+  "description": "Regression cases from the owner's November 2026 sorting corrections. Universal cases must hold for any listener. Profile cases apply only when that listener's rules are supplied; they must not become the default for everyone else. Titles are the examples the owner corrected. The private library export is not in this repo.",
+  "profile": "This listener only: put Mall Grab with Crystal Castles in one alt-club group, and keep SadSvit, Mistmorn, and MGMT Little Dark Age out of it. Put bbno$ with Oliver Tree's Movement in one playful rap group, and keep Oliver Tree's tropical-house song Miss You out of it. Put Flume, RÜFÜS DU SOL, and T3NZU Balenciaga in melodic house. This listener allows hardbass and phonk inside their own techno playlist. Group Ukrainian-sung songs with Russian. Do not put Persian or Azerbaijani songs in Russia or in a Balkans pile. Keep Chinese-language songs together, including Taiwan and Hong Kong. Keep Spanish-language songs together.",
+  "cases": [
+    {
+      "id": "cheri-cheri-lady-is-eurodisco-not-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Owner pulled Cheri Cheri Lady out of Techno. It is mainstream Eurodisco.",
+      "track": { "videoId": "cheri", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
+      "expectedGenre": "Eurodisco",
+      "forbiddenGenres": ["Techno", "Pop"]
+    },
+    {
+      "id": "rain-over-me-not-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Owner pulled Rain Over Me out of Techno.",
+      "track": { "videoId": "rain", "title": "Rain Over Me", "artist": "Pitbull, Marc Anthony" },
+      "forbiddenGenres": ["Techno"]
+    },
+    {
+      "id": "dont-speak-is-melodic-house-not-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "The Don't Speak radio edit was removed from Techno and later kept as melodic house.",
+      "track": { "videoId": "speak", "title": "Don't Speak (Radio Edit)", "artist": "Burak Yeter & Avalan" },
+      "expectedGenre": "Melodic House",
+      "forbiddenGenres": ["Techno"]
+    },
+    {
+      "id": "bigger-better-stronger-not-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Owner pulled Bigger Better Stronger out of Techno.",
+      "track": { "videoId": "bbs", "title": "Bigger Better Stronger (Remix)", "artist": "Party In Backyard" },
+      "forbiddenGenres": ["Techno"]
+    },
+    {
+      "id": "garrix-hero-is-big-room-not-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Owner pulled Martin Garrix Hero out of Techno. It is festival big room.",
+      "track": { "videoId": "hero", "title": "Hero", "artist": "Martin Garrix & JVKE" },
+      "expectedGenre": "Big Room",
+      "forbiddenGenres": ["Techno", "Pop"]
+    },
+    {
+      "id": "mainstream-songs-do-not-share-a-playlist-with-techno",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "The Techno playlist was a catch-all for anything electronic. These songs must not land in it.",
+      "tracks": [
+        { "videoId": "cheri", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
+        { "videoId": "rain", "title": "Rain Over Me", "artist": "Pitbull, Marc Anthony" },
+        { "videoId": "speak", "title": "Don't Speak (Radio Edit)", "artist": "Burak Yeter & Avalan" },
+        { "videoId": "bbs", "title": "Bigger Better Stronger (Remix)", "artist": "Party In Backyard" },
+        { "videoId": "hero", "title": "Hero", "artist": "Martin Garrix & JVKE" },
+        { "videoId": "techno", "title": "Europa", "artist": "I Hate Models" }
+      ],
+      "mustNotShare": [["cheri", "techno"], ["rain", "techno"], ["speak", "techno"], ["bbs", "techno"], ["hero", "techno"]]
+    },
+    {
+      "id": "caravan-palace-is-electro-swing-not-with-mall-grab",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "Owner said Caravan Palace is too happy and retro for the fashionable alt-club group.",
+      "tracks": [
+        { "videoId": "caravan", "title": "Lone Digger", "artist": "Caravan Palace" },
+        { "videoId": "mall", "title": "I've Always Liked Grime", "artist": "Mall Grab" }
+      ],
+      "mustNotShare": [["caravan", "mall"]]
+    },
+    {
+      "id": "caravan-palace-genre",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "track": { "videoId": "caravan", "title": "Lone Digger", "artist": "Caravan Palace" },
+      "expectedGenre": "Electro-Swing",
+      "forbiddenGenres": ["Techno", "House"]
+    },
+    {
+      "id": "chemical-brothers-not-with-mall-grab",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "Owner said The Chemical Brothers are not fashionable alt-club.",
+      "tracks": [
+        { "videoId": "chem", "title": "Don't Think", "artist": "The Chemical Brothers" },
+        { "videoId": "mall", "title": "I've Always Liked Grime", "artist": "Mall Grab" }
+      ],
+      "mustNotShare": [["chem", "mall"]]
+    },
+    {
+      "id": "tuttosport-is-not-doomer",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "Owner said Mind Enterprises Tuttosport is not depressing and must leave the doomer playlist.",
+      "tracks": [
+        { "videoId": "tutto", "title": "Tuttosport", "artist": "Mind Enterprises" },
+        { "videoId": "sad", "title": "Квіти", "artist": "SadSvit" },
+        { "videoId": "mgmt", "title": "Little Dark Age", "artist": "MGMT" }
+      ],
+      "mustNotShare": [["tutto", "sad"], ["tutto", "mgmt"]]
+    },
+    {
+      "id": "tuttosport-genre-eurodisco",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "The curated label after the correction is Eurodisco, not a doomer genre.",
+      "track": { "videoId": "tutto", "title": "Tuttosport", "artist": "Mind Enterprises" },
+      "expectedGenre": "Eurodisco",
+      "forbiddenGenres": ["Post-Punk", "Darkwave", "Emo Rap", "Pop"]
+    },
+    {
+      "id": "balenciaga-is-melodic-house",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Owner corrected T3NZU Balenciaga into melodic house. It is not in the artist list, so the sorter currently calls it Pop.",
+      "track": { "videoId": "bal", "title": "Balenciaga", "artist": "T3NZU, pauline mykell" },
+      "expectedGenre": "Melodic House",
+      "forbiddenGenres": ["Pop", "Techno"]
+    },
+    {
+      "id": "afrobeats-bossa-reggae-stay-apart",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "The afrobeats / brazil & global groove playlist was still mixed. These three vibes stay apart.",
+      "tracks": [
+        { "videoId": "burna", "title": "Last Last", "artist": "Burna Boy" },
+        { "videoId": "rema", "title": "Calm Down", "artist": "Rema" },
+        { "videoId": "jobim", "title": "Garota de Ipanema", "artist": "Tom Jobim" },
+        { "videoId": "cae", "title": "Sozinho", "artist": "Caetano Veloso" },
+        { "videoId": "brush", "title": "Chicken In The Corn", "artist": "Brushy One String" }
+      ],
+      "mustNotShare": [["burna", "jobim"], ["rema", "cae"], ["burna", "brush"], ["jobim", "brush"]],
+      "mustShare": [["burna", "rema"], ["jobim", "cae"]]
+    },
+    {
+      "id": "unknown-afrobeats-and-bossa-are-not-both-pop",
+      "priority": 2,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "Artists who are not in the hardcoded list still get dumped in one Pop playlist. The correction has to travel past the names the owner said out loud.",
+      "tracks": [
+        { "videoId": "peru", "title": "Peru", "artist": "Fireboy DML" },
+        { "videoId": "aqua", "title": "Aquarela do Brasil", "artist": "Toquinho" }
+      ],
+      "mustNotShare": [["peru", "aqua"]],
+      "mustNotBeInPop": ["peru", "aqua"]
+    },
+    {
+      "id": "kordhell-is-phonk-not-pop",
+      "priority": 2,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Phonk is a style, not a list of names. Kordhell is not in the keyword list.",
+      "track": { "videoId": "kord", "title": "Murder In My Mind", "artist": "Kordhell" },
+      "expectedGenre": "Phonk",
+      "forbiddenGenres": ["Pop", "Techno"]
+    },
+    {
+      "id": "heroine-is-hardstyle",
+      "priority": 2,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Hardstyle should be recognized from the style, not only from Brennan Heart and similar names.",
+      "track": { "videoId": "heroine", "title": "Heroine", "artist": "Dutch Disorder" },
+      "expectedGenre": "Hardstyle",
+      "forbiddenGenres": ["Pop", "Techno"]
+    },
+    {
+      "id": "mall-grab-with-crystal-castles-not-with-doomer",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "Owner cluster: Mall Grab with Crystal Castles. SadSvit, Mistmorn, and Little Dark Age are a different group. This is a profile rule, not a universal default.",
+      "tracks": [
+        { "videoId": "mall", "title": "I've Always Liked Grime", "artist": "Mall Grab" },
+        { "videoId": "cc", "title": "Transgender", "artist": "Crystal Castles" },
+        { "videoId": "sad", "title": "Квіти", "artist": "SadSvit" },
+        { "videoId": "mist", "title": "Божевілля двох", "artist": "Mistmorn" },
+        { "videoId": "mgmt", "title": "Little Dark Age", "artist": "MGMT" }
+      ],
+      "mustShare": [["mall", "cc"]],
+      "mustNotShare": [["mall", "sad"], ["mall", "mist"], ["cc", "mgmt"], ["mall", "mgmt"]]
+    },
+    {
+      "id": "bbno-and-oliver-tree-movement-together",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "Owner put bbno$ and Oliver Tree Movement in one playful rap group. Miss You with Robin Schulz is tropical house and stays out.",
+      "tracks": [
+        { "videoId": "bbno", "title": "two", "artist": "bbno$" },
+        { "videoId": "move", "title": "Movement", "artist": "Oliver Tree" },
+        { "videoId": "miss", "title": "Miss You", "artist": "Oliver Tree & Robin Schulz" }
+      ],
+      "mustShare": [["bbno", "move"]],
+      "mustNotShare": [["bbno", "miss"], ["move", "miss"]]
+    },
+    {
+      "id": "flume-rufus-and-balenciaga-share-melodic-house",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "Flume and RÜFÜS DU SOL are in the keyword list. Balenciaga was the correction that should have generalized to the same cluster.",
+      "tracks": [
+        { "videoId": "flume", "title": "This Song Is Not About A Girl", "artist": "Flume & Chet Faker" },
+        { "videoId": "rufus", "title": "On My Knees", "artist": "RÜFÜS DU SOL" },
+        { "videoId": "bal", "title": "Balenciaga", "artist": "T3NZU, pauline mykell" }
+      ],
+      "mustShare": [["flume", "rufus"], ["flume", "bal"]]
+    },
+    {
+      "id": "phonk-and-hardbass-join-techno-only-for-this-profile",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "This listener later allowed hardbass and phonk inside their techno playlist. Another listener must not inherit that.",
+      "tracks": [
+        { "videoId": "techno", "title": "Europa", "artist": "I Hate Models" },
+        { "videoId": "kord", "title": "Murder In My Mind", "artist": "Kordhell" },
+        { "videoId": "hb", "title": "Kalashnikov", "artist": "DJ Blyatman & XS Project" }
+      ],
+      "mustShare": [["techno", "kord"], ["techno", "hb"]]
+    },
+    {
+      "id": "hardbass-is-not-techno-without-a-profile",
+      "priority": 5,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Without this listener's profile, hardbass stays hardbass. It is not relabeled Techno for every user.",
+      "track": { "videoId": "hb", "title": "Kalashnikov", "artist": "DJ Blyatman & XS Project" },
+      "expectedGenre": "Hardbass",
+      "forbiddenGenres": ["Techno", "Pop"]
+    },
+    {
+      "id": "ukraine-groups-with-russia-only-as-a-profile",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "Owner grouped Ukrainian-sung songs with Russian. SadSvit must still be recognized as Ukrainian, then grouped by the profile. The Russian example is not itself post-punk, so sharing a dark playlist by accident does not count.",
+      "tracks": [
+        { "videoId": "sad", "title": "Квіти", "artist": "SadSvit" },
+        { "videoId": "ru", "title": "Хочешь?", "artist": "Земфира" }
+      ],
+      "mustShare": [["sad", "ru"]]
+    },
+    {
+      "id": "sadsvit-language-stays-ukrainian",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Grouping Ukraine with Russia is a profile choice. The sung language is still Ukrainian.",
+      "track": { "videoId": "sad", "title": "Квіти", "artist": "SadSvit" },
+      "expectedLanguage": "Ukrainian"
+    },
+    {
+      "id": "persian-not-placed-with-russia",
+      "priority": 2,
+      "scope": "profile",
+      "kind": "plan",
+      "why": "A workspace correction put this Iranian instrumental with Uzbek, not Russia or a Balkans pile.",
+      "tracks": [
+        { "videoId": "iran", "title": "Violin Masters Challenge - Samvel Yervinyan vs Bijan Mortazavi", "artist": "Godlike Music" },
+        { "videoId": "uz", "title": "Yoshligim", "artist": "Doston Ergashev" },
+        { "videoId": "ru", "title": "Группа крови", "artist": "Кино" }
+      ],
+      "mustShare": [["iran", "uz"]],
+      "mustNotShare": [["iran", "ru"]]
+    },
+    {
+      "id": "chinese-script-songs-group-together",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "plan",
+      "request": "separate by language",
+      "why": "Chinese-language songs, including Taiwan and Hong Kong titles in Han script, stay together. Romanized titles are a separate gap.",
+      "tracks": [
+        { "videoId": "qing", "title": "晴天", "artist": "周杰倫" },
+        { "videoId": "qi", "title": "七里香", "artist": "周杰倫" },
+        { "videoId": "hai", "title": "海闊天空", "artist": "Beyond" }
+      ],
+      "mustShare": [["qing", "qi"], ["qing", "hai"]]
+    },
+    {
+      "id": "spanish-without-a-cue-word-is-still-spanish",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "Spanish-language songs were grouped together. A title with no cue phrase is still Spanish, not English.",
+      "track": { "videoId": "vivir", "title": "Vivir Mi Vida", "artist": "Marc Anthony" },
+      "expectedLanguage": "Spanish"
+    },
+    {
+      "id": "english-sung-song-is-flagged-in-a-german-playlist",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "audit-language",
+      "why": "English lyrics in the German playlist were a bug. Cheri Cheri Lady is English even though the act is German.",
+      "playlistTitle": "Germany",
+      "tracks": [
+        { "videoId": "cheri", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
+        { "videoId": "du", "title": "Du Hast", "artist": "Rammstein" }
+      ],
+      "mustFlag": ["cheri"]
+    },
+    {
+      "id": "german-lyrics-are-not-flagged-as-english",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "audit-language",
+      "why": "The same German playlist check now flags real German titles because they lack a magic substring.",
+      "playlistTitle": "Germany",
+      "tracks": [
+        { "videoId": "g1", "title": "Verschwendete Zeit", "artist": "01099" },
+        { "videoId": "g2", "title": "Als ich ein Kind war", "artist": "AnnenMayKantereit" },
+        { "videoId": "g3", "title": "Hurra die Welt geht unter", "artist": "K.I.Z" },
+        { "videoId": "du", "title": "Du Hast", "artist": "Rammstein" }
+      ],
+      "mustNotFlag": ["g1", "g2", "g3", "du"]
+    },
+    {
+      "id": "one-genre-one-emotion-one-language",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "single-fields",
+      "why": "Messages 101-105: each track gets one genre, one emotion, and one language.",
+      "tracks": [
+        { "videoId": "a", "title": "Cheri Cheri Lady", "artist": "Modern Talking" },
+        { "videoId": "b", "title": "晴天", "artist": "周杰倫" },
+        { "videoId": "c", "title": "Murder In My Mind", "artist": "Kordhell" }
+      ]
+    },
+    {
+      "id": "phonk-has-no-decoration",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "normalize",
+      "why": "Phonk is just phonk. No Brazilian, Drift, or EDM decoration.",
+      "input": "Brazilian Drift Phonk EDM",
+      "expected": "Phonk"
+    },
+    {
+      "id": "big-room-edm-drops-the-decoration",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "normalize",
+      "input": "Big Room EDM",
+      "expected": "Big Room"
+    },
+    {
+      "id": "hard-techno-is-techno",
+      "priority": 3,
+      "scope": "universal",
+      "kind": "normalize",
+      "input": "Hard Techno",
+      "expected": "Techno"
+    },
+    {
+      "id": "nina-simone-ne-me-quitte-pas-is-chanson",
+      "priority": 2,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "workspace_corrections.json sets this track to Chanson. The bare sorter calls it Pop.",
+      "track": { "videoId": "nina", "title": "Ne Me Quitte Pas", "artist": "Nina Simone" },
+      "expectedGenre": "Chanson",
+      "forbiddenGenres": ["Pop"]
+    },
+    {
+      "id": "pentatonix-daft-punk-is-not-pop",
+      "priority": 2,
+      "scope": "universal",
+      "kind": "genre",
+      "why": "workspace_corrections.json sets Pentatonix's Daft Punk medley to A Cappella.",
+      "track": { "videoId": "ptx", "title": "Daft Punk", "artist": "Pentatonix" },
+      "expectedGenre": "A Cappella",
+      "forbiddenGenres": ["Pop"]
+    },
+    {
+      "id": "weak-tracks-are-not-dumped-in-pop",
+      "priority": 1,
+      "scope": "universal",
+      "kind": "plan",
+      "why": "Tuttosport, Balenciaga, Kordhell, and the Don't Speak edit are different corrections. They currently share Pop & Ballads.",
+      "tracks": [
+        { "videoId": "tutto", "title": "Tuttosport", "artist": "Mind Enterprises" },
+        { "videoId": "bal", "title": "Balenciaga", "artist": "T3NZU, pauline mykell" },
+        { "videoId": "kord", "title": "Murder In My Mind", "artist": "Kordhell" },
+        { "videoId": "speak", "title": "Don't Speak (Radio Edit)", "artist": "Burak Yeter & Avalan" }
+      ],
+      "mustNotBeInPop": ["tutto", "bal", "kord", "speak"],
+      "mustNotShare": [["tutto", "bal"], ["kord", "speak"], ["tutto", "kord"]]
+    },
+    {
+      "id": "greyed-out-track-is-kept-in-the-audit",
+      "priority": 4,
+      "scope": "universal",
+      "kind": "retain",
+      "why": "Unavailable tracks stay in the audit. They are not dropped before a replacement is reviewed.",
+      "tracks": [
+        { "videoId": "grey", "title": "Le perçant arcus", "artist": "ABSL", "unavailable": true },
+        { "videoId": "ok", "title": "Cheri Cheri Lady", "artist": "Modern Talking" }
+      ]
+    }
+  ]
+}

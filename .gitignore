@@ -6,3 +6,4 @@ oauth-client*.json
 .DS_Store
 node_modules/
 spotify-search-cache.json
+data/

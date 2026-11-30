@@ -30,12 +30,37 @@ Transfer all then adds anything at 60 or above, including matches the review scr
 
 The short version: the November chats fixed the demo and the Spotify ban's worst causes. They did not produce a sorter or a matcher that works on someone else's library, which is the requirement the owner wrote down on 29 November.
 
+## Owner priorities
+
+These five are the bar. The tickets below are ordered to them. The private library, the preference file, and `workspace_corrections.json` stay out of git. The cases worth keeping are in [`test/owner-corrections.fixture.json`](../test/owner-corrections.fixture.json). [`owner-corrections.test.js`](../owner-corrections.test.js) runs them.
+
+**Current sorter: 19 of 36 correction cases pass. 17 fail and are `todo` tests**, so `npm test` stays green while the failure text stays visible. A case that starts passing becomes a normal test on the next run and will fail the suite if it regresses.
+
+1. **Vibe mistakes the owner had to fix by hand.** Cheri Cheri Lady, Rain Over Me, Bigger Better Stronger, and Martin Garrix — Hero are no longer labeled Techno, and they do not share a playlist with a real techno track. That part of the keyword list holds. The same songs that are *not* in the keyword list are the remaining hole: Don't Speak (Radio Edit) is Pop instead of Melodic House, Tuttosport is Pop instead of Eurodisco, and T3NZU — Balenciaga is Pop instead of Melodic House. Those three, plus Kordhell, share one playlist called Pop & Ballads, which is the old catch-all with a new name. Caravan Palace is correctly Electro-Swing and stays away from Mall Grab. The Chemical Brothers stay away from Mall Grab too. Crystal Castles do **not** stay away from MGMT — Little Dark Age: both names are hardcoded as Synth-Pop, so they share a playlist the owner split on purpose.
+
+2. **A correction has to travel past the one song that was named.** Mall Grab is House and Crystal Castles are Synth-Pop, so the "put these together, and keep SadSvit / Mistmorn / Little Dark Age out" rule does not run. bbno$ (Comedy Rap) does not share a playlist with Oliver Tree — Movement (Pop Rap). Flume and RÜFÜS DU SOL do share Melodic House, because those two strings are in the keyword list; Balenciaga is not, so the cluster stops at the names that were typed in chat. Fireboy DML — Peru and Toquinho — Aquarela do Brasil, neither of which was named in the keyword list, land in the same Pop playlist. `workspace_corrections.json` has 37 track overrides and 17 genre overrides; 15 of those genre overrides disagree with a title-and-artist classification (Nina Simone — Ne Me Quitte Pas and Pentatonix — Daft Punk are in the fixture). The profile text is not read by `buildSmartPlaylistPlan`. Passing it in as the listener request does not change the groups.
+
+3. **Country is the artist's country. Language is the language sung. One genre, one emotion, one language.** The one-field rule already holds: the sorter never returns "Eurodisco, Pop". The decoration rule already holds for the examples the owner wrote down: Brazilian Drift Phonk EDM becomes Phonk, Big Room EDM becomes Big Room, Hard Techno becomes Techno. Sung language does not. On a playlist titled Germany, Cheri Cheri Lady is correctly flagged as English. Verschwendete Zeit, Als ich ein Kind war, and Hurra die Welt geht unter are also flagged as English. SadSvit — Квіти stays Ukrainian, which is right; grouping Ukraine with Russia is a profile choice and does not happen. Vivir Mi Vida is labeled English. A Han-script group (晴天, 七里香, 海闊天空) does stay together.
+
+4. **Nothing is dropped in silence, and a Spotify 429 resumes.** `auditPlaylist` still returns a row marked unavailable, so that one sorter check passes. The YouTube fetch does not: `server.js:200` skips Deleted video and Private video, and there is no alternate-version search after a Takeout import. The owner's rescue sheet has 64 proposed replacements. The web scorer would auto-accept 35 (25 exact, 10 confident) and hold or miss 29 (23 uncertain, 6 missing), including a Hebrew title that scored 53 and a featured-artist row that scored 54. A 429 still saves only the rows finished inside that one HTTP request. The next match does not read the checkpoint. See problems 6 and 7.
+
+5. **It has to work for a library that is not this one.** Hardbass is not renamed Techno when no profile is supplied, and that check passes. The owner's "hardbass and phonk may sit inside *my* techno playlist" rule does not run, and it must not be copied into the default taxonomy. On the curated 3,139-song export, with genre and language tags stripped so the sorter sees what a YouTube import actually provides, **2,448 songs (78%) were labeled Pop and 2,477 (79%) were labeled English.** Genre agreed with the curated label on 1,142 songs (36%). Language agreed on 2,116 (67%). 886 songs the curator had marked as a non-English language were called English. The plan that came out was 12 playlists led by Pop & Ballads (2,381 songs). The Python audit of the same curated library reports 0 language mismatches and 0 vibe clashes, because it checks each playlist against that playlist's own rules. The web auditor, given those same curated tags, still scores festival EDM at health 0 (40 clashes), electropop at 0 (38), and doomer at 0 (23). Germany with tags scores 100 only because a regional title turns clash detection off and the tags are trusted. Germany without tags flags 40 of 43 German-sung songs as English.
+
+### Should `ytm_sorter` live in this repo?
+
+Yes, the Python package. Not the exports.
+
+`ytm_sorter/` is the only code that has per-playlist allow and deny lists, a lyric-or-script language step, Takeout merge, and alternate-version scoring. The web sorter is a partial copy of its artist list and its genre-name cleaner. The two copies have already drifted: the Python audit says this library is clean, and the web audit says several of those finished playlists are not. Put `ytm_sorter/` (package, `config/taxonomy.json`, tests, README) in the repo, keep `data/`, `.local-playlist-preferences.md`, and `workspace_corrections.json` gitignored, and do not wire the Chrome cookie toolkit into the website. One taxonomy should feed both. The website stays zero-dependency Node and official OAuth. The regression fixture in this repo is the contract both sides have to meet, so a rule added for one listener does not become the default for the next one.
+
 ## What was run
 
 - Read `AGENTS.md`, `README.md`, `CHANGELOG.md`, `PLAYLIST_SORTING_PRINCIPLES.md`, `docs/01`–`05`, then `smart-sorter.js`, `taxonomy.json`, `ai-provider.js`, `catalog-utils.js`, `server.js`, `supabase-store.js`, `server.test.js`, `app.js`, `index.html`, `Dockerfile`.
 - Classified a 254-track fixture (no genre tags except eight Techno/Hardstyle rows) through `buildSmartPlaylistPlan`. Result: Pop 191, Alternative Rock 9, Industrial Metal 7, and a long tail of one-off keyword hits; playlists led by Pop & Ballads (181) and Chinese Mix (24). Health 0, 50 clashes, 6 non-songs, 4 duplicate collapses, 240 of 254 songs assigned.
+- Classified the curated 3,139-song export from title and artist only, then again with its saved tags, and compared both to the Python audit (0 mismatches, 0 clashes, 11 singletons left out on purpose). Techno's 210 songs: 128 called Pop, 75 Techno. Germany's 43 German-sung songs: 40 called English.
+- Scored the 64 rescue-sheet pairs with `scoreCandidate`. 35 would be auto-accepted. 29 would be held or missed.
 - Scored the pairs in the table above with `scoreCandidate` / `cleanSearchInputs` / `artistSimilarity`.
-- `npm test` after this review: the existing 9 tests pass, and the new repros are skipped.
+- Ran the 36-case owner-correction fixture: 19 pass, 17 are todo.
+- `npm test`: the existing 9 tests pass, the matching repros are skipped, and the correction failures are todo.
 
 No Spotify, Apple, Deezer, or model call was made. The matching failures above are in the pure functions the server uses after those APIs return.
 
@@ -232,7 +257,17 @@ The owner's standing decisions, which the tickets should respect:
 
 ## Fix plan
 
-Acceptance for every ticket: the named skipped test in `review-repro.test.js` passes with `skip` removed, the existing 9 tests still pass, `node --check` is clean, and no `.env`, preference file, or key is committed. Personal groupings from the history table stay in `.local-playlist-preferences.md` (gitignored), not in `taxonomy.json`.
+Do these in priority order. A listener rule (Mall Grab with Crystal Castles, bbno$ with Oliver Tree, hardbass inside *this* techno playlist, Ukraine with Russia, Persia with Uzbek, Chinese together, Spanish together) is stored in the gitignored profile and applied only for that listener. It is not copied into `taxonomy.json`.
+
+| Priority | What "done" means | Tickets |
+| :--- | :--- | :--- |
+| 1. Vibe mistakes | Don't Speak, Tuttosport, and Balenciaga are not Pop, and they do not share a playlist. Crystal Castles do not share a playlist with Little Dark Age. The Afrobeats / Bossa / Reggae split still passes, including for artists who are not in today's keyword list. | O1, O3 |
+| 2. Corrections generalize | A profile cluster groups the named songs and the next similar song. `buildSmartPlaylistPlan` reads that profile. 15 genre overrides in `workspace_corrections.json` are the regression set, starting with Nina Simone and Pentatonix in the fixture. | O3, O9 |
+| 3. Country, sung language, one field each | A German lyric is not flagged English. An English lyric in a Germany playlist still is. Spanish without a cue phrase is Spanish. Decoration stripping stays as it is. | O2, O3 |
+| 4. Nothing dropped, 429 resumes | Takeout rows and greyed-out rows stay visible. Rescue candidates are scored and shown, not auto-accepted at 60. The next match continues from the checkpoint. Undo removes only rows this transfer added. | O4, O5, O6, K1, K3, K5 |
+| 5. Any listener | Defaults do not include this owner's techno/phonk rule or playlist names. Hardbass stays Hardbass until a profile says otherwise. `ytm_sorter/` is the shared rule source, and `data/` stays gitignored. | O3, O8, O9 |
+
+Acceptance for every ticket: the matching case in `owner-corrections.test.js` is no longer todo, the named skip in `review-repro.test.js` is removed and passes, the existing 9 tests still pass, `node --check` is clean, and no `.env`, preference file, export, or key is committed.
 
 Ollie is also rewriting `ai-provider.js` in parallel. The guardrail bugs are in `smart-sorter.js` (`validateAndEnrichPlan`), which that file calls. Change the sorter, and keep the provider patch limited to how the model is called. Kai's behavior changes are in `app.js`, which is also being restyled. Land behavior after the restyle, or rebase onto it. Do not edit `index.html` / `styles.css` for these tickets except where a label would otherwise lie.
 
