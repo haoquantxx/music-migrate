@@ -35,8 +35,8 @@ Each file has a single responsibility so students can read one module at a time:
 
 | File | Responsibility | Runs where |
 | :--- | :--- | :--- |
-| [index.html](../index.html) & [styles.css](../styles.css) | Single-page workspace UI, source/destination selectors, review modal | Browser |
-| [app.js](../app.js) | UI state, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
+| [index.html](../index.html) & [styles.css](../styles.css) | Workspace UI with Library, Sort & Audit, Migrate, and History screens, plus the review modal. Colors follow the system light/dark setting. | Browser |
+| [app.js](../app.js) | UI state, screen switching, file reading, match review dialog, Smart Sync, rollback triggers | Browser |
 | [server.js](../server.js) | HTTP router, OAuth PKCE/code flows, rate-limit queue, transfer engine | Node server |
 | [catalog-utils.js](../catalog-utils.js) | Pure functions: title cleanup, ISRC/duration scoring, multi-format CSV/JSON parser | Node server |
 | [smart-sorter.js](../smart-sorter.js) & [taxonomy.json](../taxonomy.json) | Universal genre normalization, script detection, non-song/duplicate filter, vibe-clash auditor & zero-key Smart Sorter | Node server |

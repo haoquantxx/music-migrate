@@ -2,6 +2,12 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Calmer workspace UI
+
+- **Why**: The working app was one long, tightly set page. Small type, a decorative sidebar, and no dark mode made connect → sort → migrate → undo hard to scan.
+- **What**: Rebuilt the browser workspace in [index.html](index.html), [styles.css](styles.css), and [app.js](app.js) as four screens — Library, Sort & Audit, Migrate, and History — with a left sidebar (bottom tabs on a phone), a six-step path, larger system type (including CJK fallbacks), shared color and spacing tokens, and light/dark colors from `prefers-color-scheme`. Playlist rows, match-confidence badges, and empty, loading, and error states are easier to scan. Disconnect, undo, checkpoint dismiss, and “save cleaned playlist” now ask for confirmation before they run. No API or transfer behavior changed.
+- **Docs**: [README.md](README.md) and [docs/01-architecture.md](docs/01-architecture.md) describe the new screens.
+
 ## 2026-11-30 — Smart Music Sorting, Vibe-Clash Auditor & Mixed-Playlist Split Engine
 - **Bugfix · Dead organizer button without LLM keys & unchecked mixed catch-all playlists**: Previously `#generate-suggestions` stayed permanently disabled unless `.env` contained an external AI API key, and LLM batches had no automated post-check against dumping incompatible genres into one playlist (such as mixing Afrobeats + Brazilian Bossa Nova/MPB + Rock + Reggae, Electro-Swing + Film Scores + Trap, Hardstyle inside Techno, or Tropical House inside Electropop).
 - **Feature · Built-in zero-key Smart Sorter & Universal Taxonomy ([smart-sorter.js](smart-sorter.js), [taxonomy.json](taxonomy.json))**: Ported canonical genre anti-decoration normalization, Unicode/orthography vocal-language detection (Kazakh vs Ukrainian vs Russian, CJK, Arabic/Persian, Hebrew, Latin cues), apostrophe/edition duplicate collapse (`canonicalSongKey`), and non-song DJ-set/video quarantine cleanly into zero-dependency Node.js.
