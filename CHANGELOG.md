@@ -2,6 +2,11 @@
 
 Plain-language log of what bugs were fixed, why they happened, and what new capabilities were added in `migrate`. Intended so anyone studying the repository can follow each improvement over time.
 
+## 2026-11-30 — Landing page color
+
+- **Why**: The marketing page had gone grey and black while the app start screen still used service colors and artwork.
+- **What**: [landing.css](landing.css) now uses the same surface, service, and artwork colors as the app, with a rose accent on the main buttons (deep rose on white text in light mode, light rose on dark text in dark mode). The hero sits on a soft color wash. The sample shows From YouTube Music and To Spotify, plus Germany, Chill, and K-pop artwork cards. The steps, search ladder, and migrate column use those same colors. Luna's sentences are unchanged.
+
 ## 2026-11-30 — Landing copy v1
 
 - **Why**: The marketing page needed the approved wording, with claims engineering still has to check kept out of the visible sentences’ brackets.

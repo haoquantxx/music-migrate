@@ -161,9 +161,9 @@ const COPY = {
     ],
     groupsTitle: 'Suggested playlists',
     groups: [
-      { name: 'Afrobeats', meta: 'Genre · bright', tone: 'a' },
-      { name: 'Bossa Nova', meta: 'Genre · calm', tone: 'b' },
-      { name: 'Korean & Mandarin', meta: 'Language', tone: 'c' },
+      { name: 'Germany', meta: 'Country', tone: 'de' },
+      { name: 'Chill', meta: 'Mood', tone: 'chill' },
+      { name: 'K-pop', meta: 'Genre · Korean', tone: 'kpop' },
     ],
     moveTitle: 'Spotify · private playlist',
     counts: [
@@ -301,10 +301,30 @@ function renderFaq() {
   });
 }
 
-function songRow(song) {
+function songRow(song, index) {
   const row = el('div', 'song-row');
-  row.append(el('b', null, song.title), el('small', null, song.artist));
+  row.append(el('span', `row-art tone-${['kpop', 'chill', 'de', 'am', 'file'][index % 5]}`, ''), el('b', null, song.title), el('small', null, song.artist));
   return row;
+}
+
+function routeEnd(label, logo, name) {
+  const node = el('div', 'route-end');
+  const mark = el('span', 'route-logo');
+  mark.innerHTML = LOGOS[logo] || '';
+  node.append(el('span', 'route-kicker', label), mark, el('b', null, name));
+  return node;
+}
+
+function renderHowServices() {
+  const list = $('#how-services');
+  if (!list) return;
+  COPY.services.items.forEach((item) => {
+    const li = el('li', 'strip-tile');
+    const mark = el('span', 'strip-logo');
+    mark.innerHTML = LOGOS[item.id] || '';
+    li.append(mark, el('span', null, item.name));
+    list.append(li);
+  });
 }
 
 function renderDemo() {
@@ -328,14 +348,16 @@ function renderDemo() {
 
   const messy = el('div', 'demo-scene');
   messy.append(el('h3', null, demo.messyTitle), el('p', 'demo-note', demo.messyNote));
-  demo.songs.forEach((song) => messy.append(songRow(song)));
+  demo.songs.forEach((song, index) => messy.append(songRow(song, index)));
 
+  const route = el('div', 'demo-route');
+  route.append(routeEnd('From', 'yt', 'YouTube Music'), el('span', 'demo-arrow', '→'), routeEnd('To', 'sp', 'Spotify'));
   const grouped = el('div', 'demo-scene');
   grouped.append(el('h3', null, demo.groupsTitle));
   const grid = el('div', 'group-grid');
   demo.groups.forEach((group) => {
-    const card = el('article', `mini-playlist tone-${group.tone}`);
-    card.append(el('b', null, group.name), el('small', null, group.meta));
+    const card = el('article', 'art-card');
+    card.append(el('span', `art-cover tone-${group.tone}`, ''), el('b', null, group.name), el('small', null, group.meta));
     grid.append(card);
   });
   grouped.append(grid);
@@ -355,7 +377,7 @@ function renderDemo() {
     moved.append(line);
   });
 
-  host.append(bar, messy, grouped, moved);
+  host.append(bar, route, messy, grouped, moved);
   host._scenes = [messy, grouped, moved];
 }
 
@@ -392,6 +414,7 @@ function forwardAuthReturn() {
 forwardAuthReturn();
 fillCopy();
 renderSteps();
+renderHowServices();
 renderLadder();
 renderGroup();
 renderTable();

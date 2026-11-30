@@ -1,6 +1,50 @@
 # Design research — music transfer products
 
-Captured 30 November 2026 from public pages (desktop, 1440px wide). Screenshots live in [`docs/research/`](research/). These notes are about layout, hierarchy, and flow. They are not a license to copy logos, wordmarks, or illustration assets.
+Captured 30 November 2026 from public pages (desktop, 1440px wide). Screenshots live in [`docs/research/`](research/). These notes are about layout, hierarchy, and flow. They are not a license to copy logos, wordmarks, photography, or page layouts.
+
+## Landing page research
+
+Looked at live marketing pages, not just the transfer tools. Spotify’s open site sent this browser to the web player, so the Premium page is the marketing surface below. `music.youtube.com` refused the browser (“not optimized”). `tidal.com` answered with a bot block, so Tidal is not in the screenshots. YouTube’s Premium page, which sells YouTube and YouTube Music together, is included instead.
+
+![Spotify Premium](research/spotify-premium.png)
+
+![Apple Music](research/apple-music.png)
+
+![YouTube Premium](research/youtube-music.png)
+
+![Deezer](research/deezer-home.png)
+
+![FreeYourMusic](research/freeyourmusic-fold.png)
+
+![SongShift](research/songshift-fold.png)
+
+![Soundiiz](research/soundiiz-fold.png)
+
+![TuneMyMusic](research/tunemymusic-fold.png)
+
+**What each one actually does with color and the product**
+
+- **Spotify Premium.** Near-black field, one green pill, a circular photograph used as an object beside giant type. Motion is a short film, with a pause control. The product is “listening,” shown as a picture, not as a settings form.
+- **Apple Music.** Type sits on a full-bleed color ring. The only button is a quiet light pill. Color is atmosphere. The wordmark is small. Nothing else competes with the headline.
+- **YouTube Premium.** A pale wash (pink into blue), black type, one blue pill. The rest of the page is quiet. YouTube Music is named in the sentence, not drawn as a second brand system.
+- **Deezer.** White field, enormous black type, one purple pill in the header and one in the hero. The first screen is almost only type. Color is reserved for the action.
+- **FreeYourMusic.** Soft pink wash, a From/To pair with service marks, a gradient button, and the real app on a phone and a laptop. Album rows are visible inside that UI. They also run a live counter and a “watch the film” control. The counter is the kind of stat we will not invent.
+- **SongShift.** A strong blue field, a phone showing the actual transfer list (artwork, service marks, review copy), then simple icons for the steps. The phone is the proof.
+- **Soundiiz.** Dark navy, one purple pill, and the product itself in the hero: source service, destination service, and counts. Service marks are large and named.
+- **TuneMyMusic.** A purple photograph behind a grid of service logos. The logos are the whole first screen. Useful as a reminder that people recognize a service by its mark, and too much of it turns the page into a directory.
+
+**Patterns this landing page takes, and why**
+
+1. **A color wash behind the headline, type still in our own black or white.** Apple Music, TuneMyMusic, and FreeYourMusic all put color in the field and keep the sentence readable. Ours is a blur of the same hues as our service tiles (red, green, gold, pink, violet). It is not their ring, their circle crop, or their photo.
+2. **One accent for the primary button.** Spotify uses green, Deezer and Soundiiz purple, YouTube blue. Every other control stays quiet. Our buttons use one rose, dark enough for white text in light mode and light enough for dark text in dark mode.
+3. **The hero shows our own screen, not a person and not their UI.** FreeYourMusic, SongShift, and Soundiiz put a working product next to the sentence. Our sample is that: From YouTube Music, To Spotify, then the list, the artwork, and the counts. No phone frame, no laptop frame.
+4. **Playlist color is artwork.** Streaming homepages and the in-product rows on FreeYourMusic use covers as the color. The Grouped frame uses large covers for Germany, Chill, and K-pop, the same card shape as the app.
+5. **Service marks are a short strip with names, using the same drawn tiles as the app.** TuneMyMusic’s full-page logo grid is the thing to avoid. Official logo files are not copied. The tiles are the ones already in the workspace.
+6. **Motion changes the product state.** Spotify and FreeYourMusic treat motion as a short look at the product. The sample crossfades Liked songs, Grouped, and Migration, and the tabs can be clicked. Reduced motion holds still.
+7. **The column that is ours is the one with color.** Plan pages tint the offer they want you to read. In the comparison table, only the migrate column gets the accent wash. The “typical transfer tool” column stays plain.
+8. **Type stays large and the second line stays quiet.** Deezer, YouTube, and Spotify Premium all do this. Luna’s sentences are unchanged. The color around them is what changed.
+
+**Left alone on purpose.** No live transfer counters, no star ratings, no “try 3 months” pricing, no App Store badge, and no copy of a circular portrait or a spatial-audio ring.
 
 The help center at `support.soundiiz.com` answered with a bot check, so the Soundiiz flow notes also use their public help article “How to Use Soundiiz to Transfer Playlists and Favorites” (updated 23 November 2026). The homepage screenshot is the visual source.
 
