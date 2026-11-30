@@ -1,0 +1,454 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { server, cleanSearchInputs, extractSpotifyUri, normalize, score, scoreCandidate, parseImportedFiles, tracksToCsv, createSupabaseStore } = require('./server');
+
+test('cleanSearchInputs strips Topic/VEVO and video tags without stripping song words', () => {
+  const c1 = cleanSearchInputs({ title: 'Le perçant arcus (Official Video) [HD]', artist: 'ABSL - Topic' });
+  assert.equal(c1.artist, 'ABSL');
+  assert.equal(c1.title, 'Le perçant arcus');
+
+  const c2 = cleanSearchInputs({ title: 'Video Games (Official Audio)', artist: 'LanaDelReyVEVO' });
+  assert.equal(c2.title, 'Video Games');
+  assert.equal(c2.artist, 'LanaDelRey');
+
+  const c3 = cleanSearchInputs({ title: 'SXLLX - LABUBU FUNK', artist: 'Various Artists - Topic' });
+  assert.equal(c3.artist, 'SXLLX');
+  assert.equal(c3.title, 'LABUBU FUNK');
+});
+
+test('normalize keeps real words like video and preserves strong exact match scoring', () => {
+  assert.equal(normalize('Video Games'), 'video games');
+  assert.equal(normalize('Artist - Topic'), 'artist');
+
+  const high = score(
+    { title: 'Video Games (Official Music Video)', artist: 'Lana Del Rey - Topic' },
+    { title: 'Video Games', artist: 'Lana Del Rey' }
+  );
+  assert.ok(high >= 95, `expected >= 95 score, got ${high}`);
+});
+
+test('HTTP server serves health, status, NetEase import, and index assets cleanly', async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+  try {
+    const h = await fetch(`${base}/health`);
+    assert.equal(h.status, 200);
+    assert.deepEqual(await h.json(), { ok: true });
+
+    const s = await fetch(`${base}/api/status`);
+    assert.equal(s.status, 200);
+    const statusJson = await s.json();
+    assert.equal(typeof statusJson.spotify, 'boolean');
+    assert.equal(typeof statusJson.youtube, 'boolean');
+
+    const imp = await fetch(`${base}/api/import/netease`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Test Import', tracks: 'Cheri Cheri Lady - Modern Talking\nKino - Kukushka' }),
+    });
+    assert.equal(imp.status, 200);
+    const impJson = await imp.json();
+    assert.equal(impJson.playlist.count, 2);
+
+    const html = await fetch(`${base}/index.html`);
+    assert.equal(html.status, 200);
+    const body = await html.text();
+    assert.ok(body.includes('id="transfer-all"'));
+    assert.ok(body.includes('id="resume-report-file"'));
+    assert.ok(body.includes('value="spotify"'));
+    assert.ok(body.includes('value="file"'));
+    assert.ok(body.includes('id="smart-sync"'));
+    assert.ok(body.includes('id="export-source-csv"'));
+    assert.ok(body.includes('id="transfer-history"'));
+
+    const fav = await fetch(`${base}/favicon.ico`);
+    assert.equal(fav.status, 204);
+
+    const cookie = s.headers.get('set-cookie')?.split(';')[0] || '';
+    const jsonPlaylist = JSON.stringify({
+      playlistName: 'Late Night Techno',
+      tracks: [
+        { videoId: 'vid1', title: 'Le percant arcus', artists: ['ABSL'], duration: '5:32', isrc: 'FR9W12000123' },
+      ],
+    });
+    const multiCsv = [
+      'Title,Artist,Playlist,Duration,ISRC',
+      'Video Games,Lana Del Rey,Chill Gems,4:42,GBUM71109200',
+      'Kukushka,Kino,"Chill Gems, Russian Rock",6:40,',
+      'Skip Me,Artist,unassigned,3:00,',
+    ].join('\n');
+
+    const importFiles = await fetch(`${base}/api/import/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        files: [
+          { name: 'techno.json', content: jsonPlaylist },
+          { name: 'sorted_tracks.csv', content: multiCsv },
+        ],
+      }),
+    });
+    assert.equal(importFiles.status, 200);
+    const importedJson = await importFiles.json();
+    assert.equal(importedJson.playlists.length, 3);
+    const chill = importedJson.playlists.find((p) => p.title === 'Chill Gems');
+    assert.ok(chill);
+    assert.equal(chill.count, 2);
+
+    const exported = await fetch(`${base}/api/source/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ source: 'file', playlistId: chill.id, title: chill.title }),
+    });
+    assert.equal(exported.status, 200);
+    const exportedJson = await exported.json();
+    assert.equal(exportedJson.count, 2);
+    assert.ok(exportedJson.csv.includes('"Chill Gems","Video Games","Lana Del Rey"'));
+    assert.ok(exportedJson.csv.includes('GBUM71109200'));
+
+    const spUnauthorized = await fetch(`${base}/api/spotify/playlists`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(spUnauthorized.status, 401);
+
+    const hist = await fetch(`${base}/api/history`, { headers: { Cookie: cookie } });
+    assert.equal(hist.status, 200);
+    assert.deepEqual(await hist.json(), { history: [] });
+
+    const rollbackMissing = await fetch(`${base}/api/transfer/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ txId: 'nonexistent' }),
+    });
+    assert.equal(rollbackMissing.status, 404);
+
+    const cpGet = await fetch(`${base}/api/checkpoints`, { headers: { Cookie: cookie } });
+    assert.equal(cpGet.status, 200);
+    assert.deepEqual(await cpGet.json(), { checkpoints: [] });
+
+    const cpBadDel = await fetch(`${base}/api/checkpoints/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(cpBadDel.status, 400);
+
+    assert.ok(body.includes('id="saved-checkpoints"'));
+
+    const aiStatus = await fetch(`${base}/api/ai/status`);
+    assert.equal(aiStatus.status, 200);
+    const aiJson = await aiStatus.json();
+    assert.equal(typeof aiJson.configured, 'boolean');
+
+    // Empty name + no existingPlaylistId rejected
+    const badTransfer = await fetch(`${base}/api/transfer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '', uris: ['spotify:track:4uLU6hMCjMI75M1A2tKUQC'], destination: 'spotify' }),
+    });
+    assert.equal(badTransfer.status, 400);
+
+    // Valid existingPlaylistId passes name check and reaches Spotify auth check (401 when disconnected)
+    const resumeTransfer = await fetch(`${base}/api/transfer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ existingPlaylistId: '37i9dQZF1DXcBWIGoYBM5M', uris: ['spotify:track:4uLU6hMCjMI75M1A2tKUQC'], destination: 'spotify' }),
+    });
+    assert.equal(resumeTransfer.status, 401);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('scoreCandidate uses ISRC exact fast-path and duration similarity adjustments', () => {
+  const isrcExact = scoreCandidate(
+    { title: 'Title Variant A', artist: 'Artist One', isrc: 'us-abc-23-00001', durationMs: 200000 },
+    { title: 'Title Variant (Remastered)', artist: 'Artist One feat. Two', isrc: 'USABC2300001', durationMs: 201000 }
+  );
+  assert.equal(isrcExact.score, 100);
+  assert.equal(isrcExact.isrcMatch, true);
+  assert.equal(isrcExact.matchQuality, 'exact');
+
+  const closeDur = scoreCandidate(
+    { title: 'Channel', artist: 'Frank Ocean', durationMs: 210000 },
+    { title: 'Channel', artist: 'Frank Ocean', durationMs: 212000 }
+  );
+  assert.equal(closeDur.score, 100);
+  assert.equal(closeDur.matchQuality, 'exact');
+
+  const wrongExtended = scoreCandidate(
+    { title: 'Channel', artist: 'Frank Ocean', durationMs: 210000 },
+    { title: 'Channel', artist: 'Frank Ocean', durationMs: 360000 }
+  );
+  assert.ok(wrongExtended.score < 80, `expected < 80 for 150s mismatch, got ${wrongExtended.score}`);
+  assert.equal(wrongExtended.matchQuality, 'uncertain');
+});
+
+test('parseImportedFiles handles Takeout CSV, Spotify CSV, JSON, plain text, and tracksToCsv', () => {
+  const takeout = [
+    'Video ID,Song Title,Album Title,Artist Name 1,Artist Name 2',
+    'abc123,Cheri Cheri Lady,Let\'s Talk About Love,Modern Talking,Dieter Bohlen',
+  ].join('\n');
+  const spotifyCsv = [
+    'Track Name,Artist Name(s),Album Name,Duration (ms),ISRC',
+    'Instant Crush,"Daft Punk, Julian Casablancas",Random Access Memories,337560,USQX91300108',
+  ].join('\n');
+  const plainText = 'Kukushka - Kino\n# comment\nStill D.R.E. - Dr. Dre';
+
+  const playlists = parseImportedFiles([
+    { name: 'music library songs.csv', content: takeout },
+    { name: 'favorites.csv', content: spotifyCsv },
+    { name: 'notes.txt', content: plainText },
+  ]);
+  assert.equal(playlists.length, 3);
+  assert.equal(playlists[0].tracks[0].artist, 'Modern Talking, Dieter Bohlen');
+  assert.equal(playlists[1].tracks[0].durationMs, 337560);
+  assert.equal(playlists[1].tracks[0].isrc, 'USQX91300108');
+  assert.equal(playlists[2].tracks.length, 2);
+
+  const csvOut = tracksToCsv('favorites', playlists[1].tracks);
+  assert.ok(csvOut.startsWith('"Playlist","Title","Artist","Album","Duration","Duration Ms","ISRC","Source ID","URI"'));
+  assert.ok(csvOut.includes('"favorites","Instant Crush","Daft Punk, Julian Casablancas","Random Access Memories","5:38","337560","USQX91300108"'));
+});
+
+test('extractSpotifyUri, CJK/feat cleanup, BYO Client ID, and 0-call URI pass-through work cleanly', async () => {
+  assert.equal(extractSpotifyUri('https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc'), 'spotify:track:4uLU6hMCjMI75M1A2tKUQC');
+  assert.equal(extractSpotifyUri('spotify:track:4uLU6hMCjMI75M1A2tKUQC'), 'spotify:track:4uLU6hMCjMI75M1A2tKUQC');
+  const mv = cleanSearchInputs({ title: '晴天 (feat. Someone) 【Official MV】 | Full HD', artist: 'Jay Chou' });
+  assert.equal(mv.title, '晴天');
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+  try {
+    const html = await fetch(`${base}/index.html`);
+    const body = await html.text();
+    assert.ok(body.includes('id="spotify-byoc-panel"'));
+    assert.ok(body.includes('id="quota-saver"'));
+    assert.ok(body.includes('id="enrich-isrcs"'));
+
+    const initStatus = await fetch(`${base}/api/status`);
+    const cookie = initStatus.headers.get('set-cookie')?.split(';')[0] || '';
+
+    const badClientId = await fetch(`${base}/api/spotify/client-id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ clientId: 'bad id!' }),
+    });
+    assert.equal(badClientId.status, 400);
+
+    const setClientId = await fetch(`${base}/api/spotify/client-id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ clientId: 'CustomClientId1234567890abcd' }),
+    });
+    assert.equal(setClientId.status, 200);
+    const setJson = await setClientId.json();
+    assert.equal(setJson.spotifyCustomClientId, true);
+    assert.equal(setJson.spotifyClientIdHint, 'Cust…abcd');
+
+    // Upload CSV containing Spotify URLs and verify POST /api/match resolves cleanly with ZERO Spotify calls
+    const csvWithUris = [
+      'Track Name,Artist Name(s),Spotify URI,Duration (ms)',
+      'Instant Crush,Daft Punk,https://open.spotify.com/track/2cGxRwrMyEAp8dEbuZaVv6,337560',
+    ].join('\n');
+    const imp = await fetch(`${base}/api/import/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ files: [{ name: 'sp.csv', content: csvWithUris }] }),
+    });
+    assert.equal(imp.status, 200);
+    const impJson = await imp.json();
+
+    const matched = await fetch(`${base}/api/match`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ playlistId: impJson.playlists[0].id, title: 'sp', destination: 'spotify', source: 'file' }),
+    });
+    assert.equal(matched.status, 200);
+    const matchJson = await matched.json();
+    assert.equal(matchJson.matched, 1);
+    assert.equal(matchJson.tracks[0].match.uri, 'spotify:track:2cGxRwrMyEAp8dEbuZaVv6');
+    assert.equal(matchJson.tracks[0].match.score, 100);
+
+    // Reset Client ID back to server default
+    const resetClient = await fetch(`${base}/api/spotify/client-id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ clientId: '' }),
+    });
+    assert.equal(resetClient.status, 200);
+    const resetJson = await resetClient.json();
+    assert.equal(resetJson.spotifyCustomClientId, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('createSupabaseStore falls back cleanly when unconfigured and syncs PostgREST endpoints when configured', async () => {
+  const unconfigured = createSupabaseStore({ url: '', serviceRoleKey: '' });
+  assert.deepEqual(unconfigured.getStatus(), { configured: false, host: null, backend: 'local-file' });
+  assert.equal(await unconfigured.getCachedEntry('k1'), null);
+  assert.equal(await unconfigured.upsertCacheEntry('k1', 'spotify', { complete: true, results: [] }), false);
+
+  const tables = {
+    track_match_cache: new Map(),
+    transfer_history: new Map(),
+    spotify_quota_states: new Map(),
+    migration_checkpoints: new Map(),
+  };
+
+  const mockDb = http.createServer(async (req, res) => {
+    const key = req.headers.apikey;
+    assert.ok(key === 'a.b.c' || key === 'sb_secret_test_123');
+    if (key === 'a.b.c') assert.equal(req.headers.authorization, 'Bearer a.b.c');
+    if (key === 'sb_secret_test_123') assert.equal(req.headers.authorization, undefined);
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const rawBody = await new Promise((resolve) => {
+      let s = '';
+      req.on('data', (c) => (s += c));
+      req.on('end', () => resolve(s));
+    });
+    const body = rawBody ? JSON.parse(rawBody) : null;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+
+    if (url.pathname === '/rest/v1/track_match_cache') {
+      if (req.method === 'POST') {
+        tables.track_match_cache.set(body.cache_key, body);
+        return res.end('[]');
+      }
+      const eq = url.searchParams.get('cache_key');
+      if (eq?.startsWith('eq.')) {
+        const hit = tables.track_match_cache.get(eq.slice(3));
+        return res.end(JSON.stringify(hit ? [{ payload: hit.payload }] : []));
+      }
+      return res.end(JSON.stringify([...tables.track_match_cache.values()].map((r) => ({ cache_key: r.cache_key, payload: r.payload }))));
+    }
+
+    if (url.pathname === '/rest/v1/transfer_history') {
+      if (req.method === 'POST') {
+        tables.transfer_history.set(body.tx_id, body);
+        return res.end('[]');
+      }
+      if (req.method === 'PATCH') {
+        const txId = url.searchParams.get('tx_id')?.slice(3);
+        const cur = tables.transfer_history.get(txId);
+        if (cur) cur.rolled_back = Boolean(body.rolled_back);
+        return res.end('[]');
+      }
+      const sid = url.searchParams.get('session_id')?.slice(3);
+      const txFilter = url.searchParams.get('tx_id')?.slice(3);
+      const rows = [...tables.transfer_history.values()].filter(
+        (r) => (!sid || r.session_id === sid) && (!txFilter || r.tx_id === txFilter)
+      );
+      return res.end(JSON.stringify(rows));
+    }
+
+    if (url.pathname === '/rest/v1/spotify_quota_states') {
+      if (req.method === 'POST') {
+        tables.spotify_quota_states.set(body.client_id, body);
+        return res.end('[]');
+      }
+      return res.end(JSON.stringify([...tables.spotify_quota_states.values()]));
+    }
+
+    if (url.pathname === '/rest/v1/migration_checkpoints') {
+      if (req.method === 'POST') {
+        tables.migration_checkpoints.set(body.checkpoint_key, body);
+        return res.end('[]');
+      }
+      if (req.method === 'DELETE') {
+        const ck = url.searchParams.get('checkpoint_key')?.slice(3);
+        tables.migration_checkpoints.delete(ck);
+        return res.end('[]');
+      }
+      const sid = url.searchParams.get('session_id')?.slice(3);
+      return res.end(JSON.stringify([...tables.migration_checkpoints.values()].filter((r) => !sid || r.session_id === sid)));
+    }
+
+    res.statusCode = 404;
+    return res.end('[]');
+  });
+
+  await new Promise((resolve) => mockDb.listen(0, '127.0.0.1', resolve));
+  const addr = mockDb.address();
+  try {
+    const modernStore = createSupabaseStore({
+      url: `http://127.0.0.1:${addr.port}`,
+      serviceRoleKey: 'sb_secret_test_123',
+    });
+    assert.equal(
+      await modernStore.upsertCacheEntry('k_modern', 'spotify', { complete: true, results: [] }),
+      true
+    );
+
+    const store = createSupabaseStore({
+      url: `http://127.0.0.1:${addr.port}`,
+      serviceRoleKey: 'a.b.c',
+    });
+    assert.equal(store.getStatus().configured, true);
+    assert.equal(store.getStatus().backend, 'supabase+local');
+
+    assert.equal(
+      await store.upsertCacheEntry('k_song', 'spotify', { complete: true, results: [{ uri: 'spotify:track:abc' }] }, { isrc: 'US123' }),
+      true
+    );
+    const cached = await store.getCachedEntry('k_song');
+    assert.equal(cached.results[0].uri, 'spotify:track:abc');
+
+    const warmMap = new Map();
+    assert.equal(await store.warmCache(warmMap, 50), 2);
+    assert.equal(warmMap.get('k_song').results[0].uri, 'spotify:track:abc');
+    assert.ok(warmMap.has('k_modern'));
+
+    const tx = {
+      txId: 'tx_001',
+      destination: 'spotify',
+      action: 'created',
+      playlistId: 'pl_1',
+      playlistName: 'Synced Favorites',
+      url: 'https://open.spotify.com/playlist/pl_1',
+      addedUris: ['spotify:track:abc'],
+      addedCount: 1,
+      skippedExisting: 0,
+    };
+    assert.equal(await store.recordTransfer('session_abc', tx), true);
+    const list = await store.listTransfers('session_abc');
+    assert.equal(list.length, 1);
+    assert.equal(list[0].playlistName, 'Synced Favorites');
+
+    assert.equal(await store.markRolledBack('tx_001', 'session_abc'), true);
+    const found = await store.findTransfer('tx_001', 'session_abc');
+    assert.equal(found.rolledBack, true);
+
+    const futureReset = Date.now() + 120000;
+    assert.equal(await store.saveQuotaReset('client_xyz', futureReset), true);
+    const qMap = new Map();
+    assert.equal(await store.loadQuotaStates(qMap), 1);
+    assert.equal(qMap.get('client_xyz').quotaResetAt, futureReset);
+
+    assert.equal(
+      await store.saveCheckpoint('session_abc', {
+        source: 'youtube',
+        playlistId: 'PL123',
+        title: 'Roadtrip',
+        destination: 'spotify',
+        tracks: [{ title: 'Song A' }],
+        totalSourceTracks: 20,
+        stoppedAtIndex: 1,
+      }),
+      true
+    );
+    assert.equal(tables.migration_checkpoints.size, 1);
+    const cps = await store.listCheckpoints('session_abc');
+    assert.equal(cps.length, 1);
+    assert.equal(cps[0].title, 'Roadtrip');
+    assert.equal(cps[0].checkpointKey, 'spotify:youtube:PL123');
+    assert.equal(await store.deleteCheckpoint('spotify:youtube:PL123', 'session_abc'), true);
+    assert.equal(tables.migration_checkpoints.size, 0);
+  } finally {
+    await new Promise((resolve) => mockDb.close(resolve));
+  }
+});
